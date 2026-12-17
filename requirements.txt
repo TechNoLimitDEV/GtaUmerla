@@ -4,3 +4,5 @@ numpy>=1.26,<3
 psutil>=5.9
 pytesseract>=0.3.13,<0.4
 packaging>=23
+ctranslate2==4.9.3
+sentencepiece==0.2.3
