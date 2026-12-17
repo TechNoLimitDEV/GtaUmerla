@@ -2,7 +2,7 @@ name: Build Windows EXE / Сборка EXE для Windows
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, "preview/**"]
   workflow_dispatch:
 
 permissions:
@@ -142,9 +142,20 @@ jobs:
           $digest = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
           "digest=$digest" >> $env:GITHUB_OUTPUT
 
+      - name: Save tested preview for Windows
+        if: startsWith(github.ref, 'refs/heads/preview/')
+        uses: actions/upload-artifact@v4
+        with:
+          name: Miami-Studio-Windows-x64
+          path: |
+            dist/GtaUmerla-Launcher.exe
+            dist/GtaUmerla-Portable.zip
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Read release version / Прочитать версию релиза
         id: version
-        if: contains(github.event.head_commit.message, '[release]')
+        if: startsWith(github.ref, 'refs/heads/preview/') == false && contains(github.event.head_commit.message, '[release]')
         shell: pwsh
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
@@ -152,7 +163,7 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Ensure release tag is new / Проверить уникальность тега
-        if: contains(github.event.head_commit.message, '[release]')
+        if: startsWith(github.ref, 'refs/heads/preview/') == false && contains(github.event.head_commit.message, '[release]')
         shell: pwsh
         run: |
           git fetch --tags
@@ -160,7 +171,7 @@ jobs:
           if (git tag --list $tag) { throw "Tag $tag already exists; refusing to overwrite a release." }
 
       - name: Publish GitHub Release / Опубликовать релиз GitHub
-        if: contains(github.event.head_commit.message, '[release]')
+        if: startsWith(github.ref, 'refs/heads/preview/') == false && contains(github.event.head_commit.message, '[release]')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.version }}
