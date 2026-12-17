@@ -3,3 +3,4 @@ opencv-python-headless>=4.9,<5
 numpy>=1.26,<3
 psutil>=5.9
 pytesseract>=0.3.13,<0.4
+packaging>=23
