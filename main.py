@@ -18,7 +18,8 @@ except Exception:
     cp_gaussian_filter = None
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QImage, QPixmap, QIcon, QPainter, QLinearGradient, QColor, QPen, QBrush, QFont, QPolygon
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, QLocale, QSize, QTimer
+from PySide6.QtWidgets import QSizePolicy, QButtonGroup, QTabWidget
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
@@ -762,13 +763,102 @@ class CaptureWorker(QThread):
         self.status.emit("Захват остановлен",False)
 
 
+def local(en, ru):
+    return ru if QLocale().language() == QLocale.Russian else en
+
+
+STUDIO_STYLE = """
+QMainWindow, QWidget#studio, QScrollArea, QScrollArea > QWidget > QWidget {background:#0c1019}
+QWidget {color:#eff3ff; font-family:"Segoe UI"; font-size:13px}
+QLabel {background:transparent}
+QFrame#panel {background:#151c29; border:1px solid #273246; border-radius:14px}
+QLabel#brand {font-size:23px; font-weight:800}
+QLabel#muted {color:#abb8cd}
+QLabel#section {font-weight:700; font-size:16px}
+QLabel#metricValue {font-weight:700; font-size:18px; color:#9bf5df}
+QLabel#number {background:#263148; border-radius:5px; padding:3px; color:#b9fff0}
+QPushButton, QComboBox, QSpinBox, QLineEdit {background:#202b40; border:1px solid #35425c; border-radius:7px; padding:8px 10px}
+QComboBox QAbstractItemView {background:#202b40; selection-background-color:#3b5165}
+QPushButton:hover, QComboBox:hover, QSpinBox:hover {background:#2c3953; border-color:#7c94bc}
+QPushButton:checked, QTabBar::tab:selected {color:#8af5dc; background:#193a3b; border:1px solid #418b81}
+QPushButton#primary {background:#75eed3; color:#081921; font-weight:700}
+QPushButton#primary:hover {background:#a6ffeb}
+QPushButton:focus, QComboBox:focus, QSpinBox:focus, QCheckBox:focus {border:1px solid #b6a5ff}
+QPushButton:disabled {color:#8995ac; background:#192233}
+QTabWidget::pane, QScrollArea {border:0}
+QTabBar::tab {background:#151c29; color:#b8c5dc; border-radius:7px; padding:10px 7px; margin:0 2px; border:1px solid transparent}
+QTabBar::tab:hover {color:white; border-color:#62779a}
+QCheckBox {spacing:8px}
+QSlider::groove:horizontal {height:4px; background:#344059; border-radius:2px}
+QSlider::sub-page:horizontal {background:#6adcc7; border-radius:2px}
+QSlider::handle:horizontal {background:#b6fff1; width:14px; margin:-5px 0; border-radius:7px}
+QSlider::handle:horizontal:focus {background:#ccaaff}
+QScrollBar:vertical {background:#111827; width:8px}
+QScrollBar::handle:vertical {background:#465574; border-radius:4px; min-height:30px}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0}
+"""
+
+
+class Monitor(QLabel):
+    """Draw the standby scene only while the capture has no frame."""
+    def paintEvent(self, event):
+        if self.pixmap() and not self.pixmap().isNull():
+            return super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        sky = QLinearGradient(0, 0, 0, h)
+        for stop, color in [(0,"#090e20"),(.43,"#272049"),(.68,"#733f79"),
+                            (.8,"#f37c88"),(1,"#151f38")]:
+            sky.setColorAt(stop, QColor(color))
+        p.fillRect(self.rect(), sky)
+        p.setPen(Qt.NoPen)
+        rng = np.random.default_rng(42)
+        p.setBrush(QColor("#98b5c8ff"))
+        for x,y in rng.random((95,2)):
+            p.drawEllipse(int(w*x), int(h*.57*y), 2, 2)
+        radius = int(min(h*.135, w*.105))
+        x, y = w//2, int(h*.74)
+        p.setBrush(QColor("#ffbd95"))
+        p.drawEllipse(QPoint(x,y),radius,radius)
+        for i in range(7):
+            p.fillRect(x-radius,y+i*radius//8,2*radius,2+i//2,QColor("#b05b80"))
+        for layer, color in enumerate(["#493057","#211e40","#101629"]):
+            left = 0
+            while left < w:
+                width = int(rng.integers(15,49))
+                height = int(h*(.14 + abs(left/w-.5)*rng.uniform(.12,.61)-layer*.045))
+                top = h-height
+                p.fillRect(left,top,width,height,QColor(color))
+                if rng.random() < .35:
+                    p.fillRect(left+6,top-14,2,14,QColor(color))
+                for col in range(left+4,left+width-3,7):
+                    for row in range(top+6,h,10):
+                        if rng.random() < .23:
+                            p.fillRect(col,row,3,3,QColor("#dc92a2" if layer==1 else "#69769c"))
+                left += width
+        p.setPen(QColor("#f7f7ff"))
+        p.setFont(QFont("Segoe UI", 16, QFont.Bold))
+        p.drawText(0,int(h*.36),w,38,Qt.AlignCenter,self.text())
+        p.setFont(QFont("Segoe UI", 10))
+        p.setPen(QColor("#d4cfe9"))
+        p.drawText(0,int(h*.36)+40,w,28,Qt.AlignCenter,
+                   local("Select the capture device above and connect HDMI",
+                         "Выберите устройство сверху и подключите HDMI"))
+        p.end()
+
+
 class SliderRow(QWidget):
     changed=Signal()
     def __init__(self,key,label,lo,hi,value):
         super().__init__(); self.key=key
         row=QHBoxLayout(self); row.setContentsMargins(0,1,0,1)
         row.addWidget(QLabel(label),2); self.slider=QSlider(Qt.Horizontal); self.slider.setRange(lo,hi); self.slider.setValue(value)
-        self.value=QLabel(str(value)); self.value.setFixedWidth(34)
+        self.value=QLabel(str(value)); self.value.setFixedWidth(40)
+        self.value.setObjectName("number")
+        self.value.setAlignment(Qt.AlignCenter)
+        self.slider.setAccessibleName(label)
+        self.slider.setMinimumHeight(21)
         row.addWidget(self.slider,3); row.addWidget(self.value)
         self.slider.valueChanged.connect(lambda v:(self.value.setText(str(v)),self.changed.emit()))
     def get(self): return self.slider.value()
@@ -782,6 +872,7 @@ class Fullscreen(QMainWindow):
         self.label.setStyleSheet("background:#000;color:#c7ff72;font-size:22px")
         self.hud_overlay=QLabel("SMART HUD · ожидание",self.label)
         self.hud_overlay.setGeometry(14,14,480,100)
+        self.hud_overlay.setTextFormat(Qt.PlainText)
         self.hud_overlay.setWordWrap(True)
         self.hud_overlay.setStyleSheet("background:rgba(5,10,16,210);color:#c7ff72;border:1px solid #78934c;border-radius:8px;padding:9px;font-size:11pt")
         self.hud_overlay.raise_()
@@ -803,7 +894,9 @@ class Fullscreen(QMainWindow):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__(); self.setWindowTitle(f"GtaUmerla {APP_VERSION} · Neon Visual Studio / Студия улучшения изображения")
-        self.resize(1580,980)
+        self.signal_timeout = QTimer(self)
+        self.signal_timeout.setSingleShot(True)
+        self.signal_timeout.timeout.connect(self.reset_monitor)
         self.worker=None
         self.hud_worker=None
         self.low_latency=False
@@ -822,255 +915,256 @@ class MainWindow(QMainWindow):
     def panel(self):
         p=QFrame(); p.setObjectName("panel"); return p
     def build_ui(self):
-        self.setMinimumSize(1180,740)
-        self.setStyleSheet("""
-        QMainWindow,QWidget{background:#080d16;color:#edf4fb;font-family:'Segoe UI';font-size:10pt}
-        QLabel#brand{color:#d4ff86;font-size:24pt;font-weight:900}
-        QLabel#section{color:#d0ff7c;font-size:11pt;font-weight:800}
-        QLabel#muted{color:#94a6bb}
-        QLabel#metricValue{color:#d5ff83;font-size:14pt;font-weight:800}
-        QFrame#panel{background:#111c2b;border:1px solid #27394d;border-radius:14px}
-        QFrame#header{background:#0b1421;border:0;border-bottom:1px solid #26374a}
-        QPushButton{background:#1c2c40;border:1px solid #314860;border-radius:8px;padding:9px 12px;font-weight:650}
-        QPushButton:hover{background:#2b425b;border-color:#8dbb63}
-        QPushButton#primary{background:#caff78;color:#10190d;border:0;font-weight:900}
-        QPushButton#primary:hover{background:#ddff9c}
-        QPushButton#nav{background:transparent;border:0;color:#aab9c9;padding:9px 12px}
-        QPushButton#nav:hover{background:#1a293b;color:#d6ff8a}
-        QPushButton#preset{background:#18263a;border:1px solid #34485c;padding:12px 9px;font-weight:750}
-        QPushButton#preset:hover{background:#253a50;border-color:#caff78}
-        QComboBox,QSpinBox{background:#172638;border:1px solid #30465e;border-radius:7px;padding:7px;color:#eef4fb}
-        QCheckBox{spacing:8px;color:#dbe6f2;font-weight:650}
-        QCheckBox::indicator{width:17px;height:17px}
-        QCheckBox::indicator:unchecked{background:#172638;border:1px solid #52677d;border-radius:4px}
-        QCheckBox::indicator:checked{background:#caff78;border:1px solid #caff78;border-radius:4px}
-        QSlider::groove:horizontal{height:6px;background:#26384b;border-radius:3px}
-        QSlider::handle:horizontal{background:#caff78;width:15px;margin:-5px 0;border-radius:7px}
-        QScrollArea{border:0;background:transparent}
-        """)
-        host=QWidget()
-        root=QVBoxLayout(host); root.setContentsMargins(0,0,0,0); root.setSpacing(0)
-
-        # Header / Шапка
-        header=QFrame(); header.setObjectName("header"); header.setFixedHeight(76)
-        hh=QHBoxLayout(header); hh.setContentsMargins(18,8,18,8); hh.setSpacing(12)
-        logo=QLabel(); logo.setPixmap(make_hero_art(54,54)); logo.setFixedSize(54,54)
-        hh.addWidget(logo)
-        brandbox=QVBoxLayout(); brandbox.setSpacing(0)
-        brand=QLabel("GtaUmerla"); brand.setObjectName("brand"); brandbox.addWidget(brand)
-        subtitle=QLabel(f"NEON VISUAL STUDIO  ·  {APP_VERSION}  ·  ПУБЛИЧНАЯ БЕТА")
-        subtitle.setObjectName("muted"); brandbox.addWidget(subtitle)
-        hh.addLayout(brandbox); hh.addSpacing(18)
-        self.nav_targets={}
-        self.nav_buttons=[]
-        for title,key in [
-            ("OVERVIEW / ОБЗОР","preview"),
-            ("SHADERS / ШЕЙДЕРЫ","shaders"),
-            ("SMART HUD","hud"),
-            ("PERFORMANCE / GPU","performance"),
-            ("PROFILES / ПРОФИЛИ","profiles")
-        ]:
-            btn=QPushButton(title); btn.setObjectName("nav"); btn.setCursor(Qt.PointingHandCursor)
-            self.nav_buttons.append((btn,key)); hh.addWidget(btn)
-        hh.addStretch()
-        beta=QLabel("BETA 0.4.0"); beta.setStyleSheet("background:#293b2b;color:#d4ff86;border:1px solid #617b45;border-radius:9px;padding:7px 10px;font-weight:900")
-        hh.addWidget(beta)
-        root.addWidget(header)
-
-        # Main body / Основная область
-        body=QHBoxLayout(); body.setContentsMargins(14,14,14,12); body.setSpacing(14)
-        root.addLayout(body,1)
-
-        # Brand sidebar / Боковая панель
-        sidebar=QFrame(); sidebar.setObjectName("panel"); sidebar.setFixedWidth(254)
-        side=QVBoxLayout(sidebar); side.setContentsMargins(12,12,12,12); side.setSpacing(11)
-        art=QLabel(); art.setPixmap(make_hero_art(230,310)); art.setScaledContents(True); art.setFixedHeight(310)
-        art.setStyleSheet("border:1px solid #4d4965;border-radius:11px")
-        side.addWidget(art)
-        side.addWidget(QLabel("YOUR VICE CITY SETUP / ТВОЯ СТУДИЯ"))
-        gpu_card=QFrame(); gpu_card.setStyleSheet("background:#0c1522;border:1px solid #2b4055;border-radius:10px")
-        gc=QVBoxLayout(gpu_card); gc.setContentsMargins(10,10,10,10); gc.setSpacing(7)
-        gtitle=QLabel("GPU STATUS / ВИДЕОКАРТА"); gtitle.setObjectName("section"); gc.addWidget(gtitle)
-        self.gpu_label=QLabel(self.gpu_text()); self.gpu_label.setWordWrap(True); self.gpu_label.setObjectName("muted"); gc.addWidget(self.gpu_label)
-        self.cuda_status_label=QLabel("CUDA READY / CUDA ГОТОВА" if load_cuda_runtime() else ("NVIDIA CUDA OPTIONAL / CUDA ОПЦИОНАЛЬНА" if self.gpu else "CPU FALLBACK / РЕЗЕРВНЫЙ CPU")); self.cuda_status_label.setWordWrap(True); self.cuda_status_label.setStyleSheet("color:#caff78;font-weight:700"); gc.addWidget(self.cuda_status_label)
-        self.hud_side_status=QLabel("OCR: bundled / встроен" if self.tesseract_path else "OCR: checking / проверка…")
-        self.hud_side_status.setObjectName("muted"); gc.addWidget(self.hud_side_status)
-        side.addWidget(gpu_card)
-        connect_title=QLabel("CAPTURE INPUT / ВХОД ЗАХВАТА"); connect_title.setObjectName("section"); side.addWidget(connect_title)
-        devrow=QHBoxLayout(); devrow.addWidget(QLabel("HDMI device / Устройство")); self.device=QSpinBox(); self.device.setRange(0,20); devrow.addWidget(self.device); side.addLayout(devrow)
-        connect=QPushButton("CONNECT HDMI / ПОДКЛЮЧИТЬ"); connect.setObjectName("primary"); connect.clicked.connect(self.connect_capture); side.addWidget(connect)
-        stop=QPushButton("DISCONNECT / ОТКЛЮЧИТЬ"); stop.clicked.connect(self.disconnect_capture); side.addWidget(stop)
-        self.status=QLabel("● DISCONNECTED / НЕ ПОДКЛЮЧЕНО"); self.status.setWordWrap(True); self.status.setObjectName("muted"); side.addWidget(self.status)
-        side.addStretch()
-        disclaimer=QLabel("PS5 capture preview · 1080p60 max input / предпросмотр захвата · вход до 1080p60")
-        disclaimer.setObjectName("muted"); disclaimer.setWordWrap(True); side.addWidget(disclaimer)
-        body.addWidget(sidebar)
-
-        # Scrollable dashboard / Прокручиваемая панель
-        self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        content=QWidget(); page=QVBoxLayout(content); page.setContentsMargins(0,0,4,0); page.setSpacing(13)
-
-        # Preview + Smart HUD / Предпросмотр + HUD
-        top=QHBoxLayout(); top.setSpacing(13)
-        self.preview_card=self.panel(); pv=QVBoxLayout(self.preview_card); pv.setContentsMargins(13,12,13,13); pv.setSpacing(10)
-        pvhead=QHBoxLayout()
-        preview_title=QLabel("LIVE HDMI PREVIEW / ПРЕДПРОСМОТР HDMI"); preview_title.setObjectName("section"); pvhead.addWidget(preview_title)
-        live=QLabel("● LIVE  ·  1920 × 1080  ·  60 FPS"); live.setStyleSheet("color:#caff78;font-weight:800;background:#172b25;border:1px solid #3f6443;border-radius:8px;padding:6px 9px"); pvhead.addStretch(); pvhead.addWidget(live); pv.addLayout(pvhead)
-        self.preview=QLabel("GTAUMERLA  /  HDMI PREVIEW\n\nConnect your PS5 capture card / Подключите карту захвата PS5")
-        self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(680,370)
-        self.preview.setStyleSheet("background:#050912;border:1px solid #30445b;border-radius:11px;color:#8da0b5;font-size:15pt;font-weight:700")
-        self.hud_overlay=QLabel("SMART HUD / ИГРОВОЙ HUD · WAITING FOR SIGNAL / ОЖИДАНИЕ СИГНАЛА",self.preview)
-        self.hud_overlay.setGeometry(16,16,390,88); self.hud_overlay.setWordWrap(True)
-        self.hud_overlay.setStyleSheet("background:rgba(5,12,21,220);color:#d5ff83;border:1px solid #8aa95d;border-radius:9px;padding:9px;font-size:9pt;font-weight:700")
-        self.hud_overlay.raise_(); pv.addWidget(self.preview,1)
-        actions=QHBoxLayout()
-        for label,mode in [("ORIGINAL / ОРИГИНАЛ","Original"),("ENHANCED / УЛУЧШЕНО","Processed"),("A/B COMPARE / СРАВНЕНИЕ","A/B")]:
-            btn=QPushButton(label); btn.clicked.connect(lambda _,m=mode:self.set_mode(m)); actions.addWidget(btn)
-        full=QPushButton("FULLSCREEN / ПОЛНЫЙ ЭКРАН  F11"); full.clicked.connect(self.open_fullscreen); actions.addWidget(full)
-        self.latency=QPushButton("LOW INPUT LAG / НИЖЕ ЗАДЕРЖКА: OFF"); self.latency.clicked.connect(self.toggle_latency); actions.addWidget(self.latency)
-        pv.addLayout(actions)
-        top.addWidget(self.preview_card,3)
-
-        # Smart HUD / Умный помощник
-        rightcol=QVBoxLayout(); rightcol.setSpacing(13)
-        self.hud_card=self.panel(); hc=QVBoxLayout(self.hud_card); hc.setContentsMargins(13,12,13,12); hc.setSpacing(9)
-        htitle=QLabel("SMART HUD / УМНЫЙ ПОМОЩНИК"); htitle.setObjectName("section"); hc.addWidget(htitle)
-        hdesc=QLabel("Reads visible mission text from the capture feed. It does not control the game.\nЧитает видимый текст заданий с карты захвата. Не управляет игрой.")
-        hdesc.setObjectName("muted"); hdesc.setWordWrap(True); hc.addWidget(hdesc)
-        self.hud_enabled=QCheckBox("Enable Smart HUD / Включить Smart HUD"); self.hud_enabled.setChecked(True); self.hud_enabled.toggled.connect(self.toggle_hud); hc.addWidget(self.hud_enabled)
-        hrow=QHBoxLayout(); hrow.addWidget(QLabel("OCR language / Язык"))
-        self.ocr_lang=QComboBox(); self.ocr_lang.addItem("English / Английский","eng"); self.ocr_lang.addItem("Русский / Russian","rus"); self.ocr_lang.addItem("EN + RU / Английский + русский","eng+rus"); hrow.addWidget(self.ocr_lang,1); hc.addLayout(hrow)
-        self.hud_text_label=QLabel("Waiting for readable on-screen text / Ожидание распознаваемого текста")
-        self.hud_text_label.setWordWrap(True); self.hud_text_label.setMinimumHeight(92)
-        self.hud_text_label.setStyleSheet("background:#0a1420;border:1px solid #2b4055;border-radius:9px;padding:10px;color:#e3edfa")
-        hc.addWidget(self.hud_text_label)
-        self.hud_status=QLabel("Tesseract OCR bundled / Tesseract OCR уже встроен" if self.tesseract_path else "OCR runtime not found / OCR не найден")
-        self.hud_status.setObjectName("muted"); self.hud_status.setWordWrap(True); hc.addWidget(self.hud_status)
-        choose_ocr=QPushButton("MANUAL OCR PATH / ВЫБРАТЬ OCR ВРУЧНУЮ"); choose_ocr.clicked.connect(self.select_tesseract); hc.addWidget(choose_ocr)
-        rightcol.addWidget(self.hud_card,2)
-
-        # GPU engine / Движок GPU
-        self.gpu_card=self.panel(); ge=QVBoxLayout(self.gpu_card); ge.setContentsMargins(13,12,13,12); ge.setSpacing(8)
-        gtitle=QLabel("NVIDIA PERFORMANCE ENGINE / ДВИЖОК GPU"); gtitle.setObjectName("section"); ge.addWidget(gtitle)
-        self.auto_optimize=QCheckBox("AUTO QUALITY / АДАПТИВНОЕ КАЧЕСТВО"); self.auto_optimize.setChecked(True); self.auto_optimize.toggled.connect(self.push); ge.addWidget(self.auto_optimize)
-        ge.addWidget(QLabel("CUDA is optional; CPU fallback protects stability.\nCUDA опциональна; CPU fallback сохраняет стабильность."))
-        grow=QHBoxLayout()
-        auto=QPushButton("AUTO TUNE / АВТОНАСТРОЙКА"); auto.clicked.connect(self.auto_tune); grow.addWidget(auto)
-        cuda_button=QPushButton("SET UP CUDA / НАСТРОИТЬ CUDA"); cuda_button.clicked.connect(self.setup_cuda); grow.addWidget(cuda_button)
-        ge.addLayout(grow)
-        rightcol.addWidget(self.gpu_card,1)
-        top.addLayout(rightcol,2)
-        page.addLayout(top)
-
-        # Shader Lab / Лаборатория шейдеров
-        self.shader_card=self.panel(); sh=QVBoxLayout(self.shader_card); sh.setContentsMargins(13,12,13,13); sh.setSpacing(10)
-        shhead=QHBoxLayout(); st=QLabel("SHADER LAB / ЛАБОРАТОРИЯ ШЕЙДЕРОВ"); st.setObjectName("section"); shhead.addWidget(st); shhead.addStretch()
-        self.shader=QComboBox(); self.shader.addItems(list(SHADER_PRESETS)+["Custom / Пользовательский"]); self.shader.setMinimumWidth(250); self.shader.currentTextChanged.connect(self.apply_shader); shhead.addWidget(self.shader)
-        self.lut=QComboBox(); self.lut.addItems(["Natural","Vice City","Cinematic","Night Drive"]); self.lut.currentTextChanged.connect(self.push); self.lut.currentTextChanged.connect(self.mark_shader_custom); self.lut.setMaximumWidth(170); shhead.addWidget(self.lut)
-        sh.addLayout(shhead)
-        presetrow=QGridLayout(); presetrow.setSpacing(8)
-        preset_names=list(SHADER_PRESETS)
-        preset_labels=["CLEAN HDR LITE\nЧИСТЫЙ HDR","CINEMATIC LITE\nКИНО","NEON NIGHT\nНЕОН","VICE CITY\nВАЙС-СИТИ","SOFT BLOOM\nМЯГКОЕ СВЕЧЕНИЕ","SHARP CLARITY\nЧЁТКОСТЬ","PERFORMANCE\nFPS"]
-        for i,name in enumerate(preset_names):
-            btn=QPushButton(preset_labels[i] if i<len(preset_labels) else name); btn.setObjectName("preset"); btn.setMinimumHeight(62)
-            btn.clicked.connect(lambda _,n=name:self.apply_shader(n))
-            presetrow.addWidget(btn,i//4,i%4)
-        sh.addLayout(presetrow)
-        shnote=QLabel("Lightweight screen-space effects · no game files changed · presets are designed to limit GPU load.\nЛёгкие экранные эффекты · файлы игры не меняются · пресеты ограничивают нагрузку на GPU.")
-        shnote.setObjectName("muted"); shnote.setWordWrap(True); sh.addWidget(shnote)
-        page.addWidget(self.shader_card)
-
-        # Performance dashboard / Мониторинг
-        self.performance_card=self.panel(); perf=QVBoxLayout(self.performance_card); perf.setContentsMargins(13,12,13,13); perf.setSpacing(9)
-        pt=QLabel("LIVE PERFORMANCE / МОНИТОРИНГ В РЕАЛЬНОМ ВРЕМЕНИ"); pt.setObjectName("section"); perf.addWidget(pt)
-        grid=QGridLayout(); grid.setHorizontalSpacing(12); grid.setVerticalSpacing(8); self.metric_labels={}
-        metric_items=[
-            ("fps","CAPTURE FPS / FPS ЗАХВАТА"),("frame_ms","AVG FRAME / СРЕДНЕЕ ВРЕМЯ"),("p95","P95 FRAME / 95-Й ПЕРЦЕНТИЛЬ"),("backend","PROCESSING / ОБРАБОТКА"),
-            ("gpu","GPU LOAD / ЗАГРУЗКА"),("temp","GPU TEMP / ТЕМПЕРАТУРА"),("vram","VRAM / ВИДЕОПАМЯТЬ"),("cuda","CUDA USE / CUDA"),
-            ("quality","AUTO QUALITY / АВТОКАЧЕСТВО"),("cpu","CPU / ПРОЦЕССОР"),("ram","APP RAM / ПАМЯТЬ"),("over","OVER-BUDGET / ПРЕВЫШЕНИЕ")
-        ]
-        for i,(key,label) in enumerate(metric_items):
-            cell=QFrame(); cell.setStyleSheet("background:#0b1522;border:1px solid #263a50;border-radius:9px")
-            cl=QVBoxLayout(cell); cl.setContentsMargins(10,8,10,8); cl.setSpacing(3)
-            name=QLabel(label); name.setObjectName("muted"); cl.addWidget(name)
-            val=QLabel("--"); val.setObjectName("metricValue"); val.setWordWrap(True); cl.addWidget(val)
-            grid.addWidget(cell,i//4,i%4); self.metric_labels[key]=val
-        perf.addLayout(grid); page.addWidget(self.performance_card)
-
-        # Image controls / Настройки изображения
-        self.controls_card=self.panel(); ctrl=QVBoxLayout(self.controls_card); ctrl.setContentsMargins(13,12,13,13); ctrl.setSpacing(8)
-        ct=QLabel("IMAGE TUNING / НАСТРОЙКА ИЗОБРАЖЕНИЯ"); ct.setObjectName("section"); ctrl.addWidget(ct)
-        self.rows={}
-        slider_grid=QGridLayout(); slider_grid.setHorizontalSpacing(20); slider_grid.setVerticalSpacing(7)
-        visible_keys={"grade","contrast","saturation","sharpen"}
-        for key,label,lo,hi,default in [("grade","COLOR GRADE / ЦВЕТОКОРРЕКЦИЯ",0,100,35)]+[(k,l,lo,hi,PROFILES["Natural"].get(k,0)) for k,l,lo,hi in SLIDERS]:
-            row=SliderRow(key,label,lo,hi,default); self.rows[key]=row; row.changed.connect(self.push); row.changed.connect(self.mark_shader_custom)
-            if key in visible_keys:
-                idx=list(sorted(visible_keys)).index(key)
-                slider_grid.addWidget(row,idx//2,idx%2)
-        ctrl.addLayout(slider_grid)
-        self.advanced_panel=QWidget(); advanced=QGridLayout(self.advanced_panel); advanced.setContentsMargins(0,0,0,0); advanced.setHorizontalSpacing(20)
-        advanced_keys=[k for k,_,_,_ in SLIDERS if k not in visible_keys]
-        for i,key in enumerate(advanced_keys):
-            advanced.addWidget(self.rows[key],i//2,i%2)
-        self.advanced_panel.setVisible(False); ctrl.addWidget(self.advanced_panel)
-        self.advanced_toggle=QPushButton("ADVANCED EFFECTS + / ДОПОЛНИТЕЛЬНЫЕ ЭФФЕКТЫ +")
-        self.advanced_toggle.setCheckable(True)
-        self.advanced_toggle.toggled.connect(lambda v:(self.advanced_panel.setVisible(v),self.advanced_toggle.setText("ADVANCED EFFECTS − / ДОПОЛНИТЕЛЬНЫЕ ЭФФЕКТЫ −" if v else "ADVANCED EFFECTS + / ДОПОЛНИТЕЛЬНЫЕ ЭФФЕКТЫ +")))
-        ctrl.addWidget(self.advanced_toggle)
-        page.addWidget(self.controls_card)
-
-        # Profiles and Lossless Scaling / Профили и Lossless Scaling
-        self.profiles_card=self.panel(); prof=QVBoxLayout(self.profiles_card); prof.setContentsMargins(13,12,13,13); prof.setSpacing(8)
-        proft=QLabel("PROFILES / ПОЛЬЗОВАТЕЛЬСКИЕ ПРОФИЛИ"); proft.setObjectName("section"); prof.addWidget(proft)
-        prow=QHBoxLayout(); self.profile=QComboBox(); self.profile.addItems(list(PROFILES)+list(self.custom)); self.profile.currentTextChanged.connect(self.apply_profile); prow.addWidget(self.profile,1)
-        save=QPushButton("SAVE PRESET / СОХРАНИТЬ"); save.clicked.connect(self.save_preset); prow.addWidget(save)
-        exp=QPushButton("EXPORT / ЭКСПОРТ"); exp.clicked.connect(self.export_preset); prow.addWidget(exp)
-        imp=QPushButton("IMPORT / ИМПОРТ"); imp.clicked.connect(self.import_preset); prow.addWidget(imp); prof.addLayout(prow)
-        page.addWidget(self.profiles_card)
-
-        self.ls_card=self.panel(); ls=QVBoxLayout(self.ls_card); ls.setContentsMargins(13,12,13,13); ls.setSpacing(8)
-        lst=QLabel("LOSSLESS SCALING / УПРАВЛЕНИЕ LS · BETA / БЕТА"); lst.setObjectName("section"); ls.addWidget(lst)
-        ll=QHBoxLayout(); self.ls_fg=QComboBox(); self.ls_fg.addItems(["Off / Выкл.","LSFG 2×","LSFG 3×","LSFG 4×"]); ll.addWidget(self.ls_fg)
-        self.ls_scale=QComboBox(); self.ls_scale.addItems(["Off / Выкл.","LS1","FSR","NIS"]); ll.addWidget(self.ls_scale)
-        pick=QPushButton("SELECT LS EXE / ВЫБРАТЬ LS EXE"); pick.clicked.connect(self.pick_ls); ll.addWidget(pick)
-        launch=QPushButton("LAUNCH LS / ЗАПУСТИТЬ LS"); launch.clicked.connect(self.launch_ls); ll.addWidget(launch)
-        apply=QPushButton("SAVE LS PROFILE / СОХРАНИТЬ ПРОФИЛЬ"); apply.clicked.connect(self.save_ls); ll.addWidget(apply)
-        ls.addLayout(ll)
-        lsnote=QLabel("GtaUmerla stores your preferred LS profile; LSFG is still processed by the Lossless Scaling app.\nGtaUmerla сохраняет предпочтения LS; генерация кадров LSFG выполняется самим приложением Lossless Scaling.")
-        lsnote.setObjectName("muted"); lsnote.setWordWrap(True); ls.addWidget(lsnote)
-        page.addWidget(self.ls_card)
-
-        # Footer / Подвал
-        footer=QHBoxLayout()
-        beta_note=QLabel("PUBLIC BETA / ПУБЛИЧНАЯ БЕТА · NVIDIA CUDA optional / CUDA опциональна · CPU fallback on all GPUs / CPU fallback на любых GPU")
-        beta_note.setObjectName("muted"); footer.addWidget(beta_note,1)
-        bench=QPushButton("EXPORT BENCHMARK / ЭКСПОРТ СТАТИСТИКИ"); bench.clicked.connect(self.export_benchmark); footer.addWidget(bench)
-        support=QPushButton("REPORT BUG / СООБЩИТЬ ОБ ОШИБКЕ"); support.clicked.connect(lambda:__import__("webbrowser").open(TELEGRAM)); footer.addWidget(support)
-        page.addLayout(footer)
-        note=QLabel("Screen-space effects cannot create real game geometry, dynamic lights or depth-aware shadows. App FPS is processing rate, not PS5 or LSFG FPS. For minimum input lag, connect HDMI passthrough directly to your TV.\nЭкранные эффекты не создают настоящую геометрию, динамическое освещение или тени с учётом глубины. FPS приложения — скорость обработки, а не FPS PS5 или LSFG. Для минимальной задержки подключите HDMI passthrough напрямую к телевизору.")
-        note.setObjectName("muted"); note.setWordWrap(True); page.addWidget(note)
-        page.addStretch()
-        self.scroll.setWidget(content); body.addWidget(self.scroll,1)
-
-        self.nav_targets={
-            "preview":self.preview_card,"shaders":self.shader_card,"hud":self.hud_card,
-            "performance":self.performance_card,"profiles":self.profiles_card
-        }
-        for btn,key in self.nav_buttons:
-            btn.clicked.connect(lambda _,k=key:self.scroll.ensureWidgetVisible(self.nav_targets[k],10,12))
+        self.setMinimumSize(980, 600)
+        self.resize(self.screen().availableGeometry().size().boundedTo(QSize(1440, 900)) * .93)
+        self.setStyleSheet(STUDIO_STYLE)
+        host = QWidget()
+        host.setObjectName("studio")
         self.setCentralWidget(host)
+        root = QVBoxLayout(host)
+        root.setContentsMargins(16, 12, 16, 16)
+        root.setSpacing(14)
+
+        def label(layout, text, style="muted", wrap=False):
+            widget = QLabel(text)
+            widget.setObjectName(style)
+            widget.setWordWrap(wrap)
+            layout.addWidget(widget)
+            return widget
+
+        def action(layout, text, callback, primary=False):
+            button = QPushButton(text)
+            button.setCursor(Qt.PointingHandCursor)
+            if primary:
+                button.setObjectName("primary")
+            button.clicked.connect(callback)
+            layout.addWidget(button)
+            return button
+
+        header = QHBoxLayout()
+        root.addLayout(header)
+        logo = QLabel()
+        logo.setPixmap(make_hero_art(256,256).scaled(42,42,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        header.addWidget(logo)
+        label(header, "GtaUmerla", "brand")
+        label(header, APP_VERSION)
+        header.addStretch()
+        label(header, local("HDMI device", "Устройство HDMI"))
+        self.device = QSpinBox()
+        self.device.setRange(0,20)
+        self.device.setAccessibleName(local("Capture device","Карта захвата"))
+        header.addWidget(self.device)
+        self.connect_button = action(header, local("Connect HDMI","Подключить HDMI"), self.connect_capture, True)
+        self.stop_button = action(header, local("Disconnect","Отключить"), self.disconnect_capture)
+        self.stop_button.setEnabled(False)
+
+        body = QHBoxLayout()
+        body.setSpacing(14)
+        root.addLayout(body, 1)
+        left = QVBoxLayout()
+        left.setSpacing(12)
+        body.addLayout(left, 1)
+        self.preview_card = self.panel()
+        left.addWidget(self.preview_card, 1)
+        pv = QVBoxLayout(self.preview_card)
+        pv.setContentsMargins(14,14,14,14)
+        pv.setSpacing(12)
+        heading = QHBoxLayout()
+        pv.addLayout(heading)
+        self.status = label(heading, "●  OFFLINE")
+        heading.addStretch()
+        self.latency = action(heading, local("Low latency","Низкая задержка"), self.toggle_latency)
+        self.latency.setCheckable(True)
+        self.latency.setToolTip(local("Temporarily disable grain and fog","Временно отключить зерно и туман"))
+        action(heading, local("Fullscreen  F11","На весь экран  F11"), self.open_fullscreen)
+        self.standby = local("Waiting for HDMI","Ожидание HDMI")
+        self.preview = Monitor(self.standby)
+        self.preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setStyleSheet("background:#05070b")
+        pv.addWidget(self.preview,1)
+        self.hud_overlay = QLabel(self.preview)
+        self.hud_overlay.setTextFormat(Qt.PlainText)
+        self.hud_overlay.setWordWrap(True)
+        self.hud_overlay.setStyleSheet("background:rgba(6,13,24,215);color:#adffef;padding:9px;border-radius:8px")
+        self.hud_overlay.move(12,12)
+        self.hud_overlay.hide()
+        modes = QHBoxLayout()
+        pv.addLayout(modes)
+        self.mode_group = QButtonGroup(self)
+        for title, mode in [(local("Original","Оригинал"),"Original"),
+                            (local("Enhanced","С обработкой"),"Processed"),
+                            (local("Compare A/B","Сравнить A/B"),"A/B")]:
+            button = action(modes, title, lambda _, m=mode:self.set_mode(m))
+            self.mode_group.addButton(button)
+            button.setCheckable(True)
+            button.setChecked(mode == self.mode)
+
+        strip = self.panel()
+        left.addWidget(strip)
+        summary = QHBoxLayout(strip)
+        summary.setContentsMargins(18,10,18,10)
+        self.tabs = QTabWidget()
+        self.tabs.setFixedWidth(390)
+        self.tabs.tabBar().setExpanding(True)
+        body.addWidget(self.tabs)
+
+        def tab(title):
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            content = QWidget()
+            layout = QVBoxLayout(content)
+            layout.setContentsMargins(0,10,0,0)
+            layout.setSpacing(12)
+            layout.setAlignment(Qt.AlignTop)
+            scroll.setWidget(content)
+            self.tabs.addTab(scroll,title)
+            return layout
+
+        def card(page, title):
+            frame = self.panel()
+            page.addWidget(frame)
+            layout = QVBoxLayout(frame)
+            layout.setContentsMargins(15,15,15,15)
+            layout.setSpacing(11)
+            label(layout,title,"section")
+            return layout
+
+        effects = tab(local("Image","Картинка"))
+        hud = tab("Smart HUD")
+        stats = tab("GPU / FPS")
+        profiles = tab(local("Profiles","Профили"))
+        sh = card(effects,local("Shader presets","Пресеты шейдеров"))
+        self.shader = QComboBox()
+        self.shader.addItems(list(SHADER_PRESETS)+["Custom / Пользовательский"])
+        self.shader.currentTextChanged.connect(self.apply_shader)
+        sh.addWidget(self.shader)
+        grid = QGridLayout()
+        sh.addLayout(grid)
+        self.preset_buttons = {}
+        for i,name in enumerate(SHADER_PRESETS):
+            button = QPushButton(name.split(" / ")[0])
+            button.setCheckable(True)
+            button.setCursor(Qt.PointingHandCursor)
+            button.clicked.connect(lambda _, n=name:self.apply_shader(n))
+            grid.addWidget(button,i//2,i%2)
+            self.preset_buttons[name] = button
+        reset = QPushButton(local("Reset to HDR","Сбросить к HDR"))
+        reset.clicked.connect(lambda: self.apply_shader(next(iter(SHADER_PRESETS))))
+        grid.addWidget(reset,3,1)
+        ctrl = card(effects,local("Image tuning","Настройки изображения"))
+        lutrow = QHBoxLayout()
+        ctrl.addLayout(lutrow)
+        label(lutrow,local("Color palette","Палитра"))
+        self.lut = QComboBox()
+        self.lut.addItems(["Natural","Vice City","Cinematic","Night Drive"])
+        self.lut.currentTextChanged.connect(self.push)
+        self.lut.currentTextChanged.connect(self.mark_shader_custom)
+        lutrow.addWidget(self.lut,1)
+        self.advanced_panel = QWidget()
+        advanced = QVBoxLayout(self.advanced_panel)
+        advanced.setContentsMargins(0,0,0,0)
+        advanced.setSpacing(10)
+        for key,title,lo,hi in [("grade","Color grade / Цветокоррекция",0,100)] + SLIDERS:
+            row = SliderRow(key,local(*title.split(" / ")),lo,hi,PROFILES["Natural"].get(key,35))
+            self.rows[key] = row
+            row.changed.connect(self.push)
+            row.changed.connect(self.mark_shader_custom)
+            target = ctrl if key in ("grade","contrast","saturation","sharpen","exposure") else advanced
+            target.addWidget(row)
+        self.advanced_toggle = QPushButton(local("More effects","Дополнительные эффекты"))
+        self.advanced_toggle.setCheckable(True)
+        self.advanced_toggle.toggled.connect(self.advanced_panel.setVisible)
+        ctrl.addWidget(self.advanced_toggle)
+        ctrl.addWidget(self.advanced_panel)
+        self.advanced_panel.hide()
+
+        hc = card(hud,local("Mission text","Текст заданий"))
+        self.hud_enabled = QCheckBox(local("Enable Smart HUD","Включить Smart HUD"))
+        self.hud_enabled.setChecked(True)
+        self.hud_enabled.toggled.connect(self.toggle_hud)
+        hc.addWidget(self.hud_enabled)
+        label(hc,local("Recognition language","Язык распознавания"))
+        self.ocr_lang = QComboBox()
+        for title,code in [("English","eng"),("Русский","rus"),("English + Русский","eng+rus")]:
+            self.ocr_lang.addItem(title,code)
+        hc.addWidget(self.ocr_lang)
+        self.hud_text_label = label(hc,"—","section",True)
+        self.hud_text_label.setTextFormat(Qt.PlainText)
+        self.hud_status = label(hc,"Tesseract OCR" if self.tesseract_path else local("OCR unavailable","OCR не найден"),wrap=True)
+        action(hc,local("Choose Tesseract","Выбрать Tesseract"),self.select_tesseract)
+        label(hc,local("Reconnect HDMI after changing the OCR language.",
+                       "После смены языка переподключите HDMI."),wrap=True)
+
+        ge = card(stats,local("Processing","Обработка"))
+        self.gpu_label = label(ge,self.gpu_text(),wrap=True)
+        self.cuda_idle = "CUDA READY" if load_cuda_runtime() else "CPU"
+        self.cuda_status_label = label(ge,self.cuda_idle)
+        self.auto_optimize = QCheckBox(local("Adaptive quality","Адаптивное качество"))
+        self.auto_optimize.setChecked(True)
+        self.auto_optimize.toggled.connect(self.push)
+        ge.addWidget(self.auto_optimize)
+        action(ge,local("Auto tune","Автонастройка"),self.auto_tune)
+        action(ge,local("Set up CUDA","Настроить CUDA"),self.setup_cuda)
+        perf = card(stats,local("Live metrics","Мониторинг"))
+        self.metric_labels = {}
+        for i,(key,title) in enumerate([
+            ("fps",local("App FPS","FPS приложения")), ("frame_ms",local("Frame","Кадр")),
+            ("gpu","GPU"), ("cpu","CPU"), ("p95","P95"), ("backend",local("Backend","Обработка")),
+            ("temp",local("Temperature","Температура")), ("vram","VRAM"), ("cuda","CUDA"),
+            ("quality",local("Quality","Качество")), ("ram","RAM"), ("over",local("Over budget","Превышения"))]):
+            row = QVBoxLayout() if i < 4 else QHBoxLayout()
+            (summary if i < 4 else perf).addLayout(row)
+            label(row,title)
+            self.metric_labels[key] = label(row,"—","metricValue",i>=4)
+        action(perf,local("Export benchmark","Экспорт статистики"),self.export_benchmark)
+
+        prof = card(profiles,local("Image profiles","Профили изображения"))
+        self.profiles_card = prof.parentWidget()
+        self.profile = QComboBox()
+        self.profile.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.profile.addItems(list(PROFILES)+list(self.custom))
+        self.profile.setPlaceholderText(local("Select profile","Выберите профиль"))
+        self.profile.setCurrentIndex(-1)
+        self.profile.activated.connect(lambda _:self.apply_profile(self.profile.currentText()))
+        prof.addWidget(self.profile)
+        action(prof,local("Save preset","Сохранить пресет"),self.save_preset,True)
+        action(prof,local("Import","Импорт"),self.import_preset)
+        action(prof,local("Export","Экспорт"),self.export_preset)
+        ls = card(profiles,"Lossless Scaling")
+        self.ls_fg = QComboBox()
+        self.ls_scale = QComboBox()
+        for title,combo,items in [(local("Frame generation","Генерация кадров"),self.ls_fg,["LSFG 2×","LSFG 3×","LSFG 4×"]),
+                                  (local("Scaling","Масштабирование"),self.ls_scale,["LS1","FSR","NIS"])]:
+            label(ls,title)
+            combo.addItems(["Off / Выкл."]+items)
+            ls.addWidget(combo)
+        action(ls,local("Select LS executable","Выбрать файл LS"),self.pick_ls)
+        action(ls,local("Launch LS","Запустить LS"),self.launch_ls)
+        action(ls,local("Save LS profile","Сохранить профиль LS"),self.save_ls)
+        label(ls,local("Frame generation runs in Lossless Scaling.","Генерацию кадров выполняет Lossless Scaling."),wrap=True)
+        action(profiles,local("Report a bug","Сообщить об ошибке"),lambda:__import__("webbrowser").open(TELEGRAM))
 
     def gpu_text(self):
-        if not self.gpu:return "NVIDIA CUDA optional · CPU shaders available / CUDA опциональна · CPU-шейдеры доступны"
+        if not self.gpu:return local("CPU shaders available","Шейдеры доступны на CPU")
         return f"{self.gpu['name']} · {self.gpu['vram_mb']/1024:.1f} GB · {gpu_tier(self.gpu).upper()}"
     def mark_shader_custom(self,*_):
         if getattr(self,"_applying_shader",False) or not hasattr(self,"shader"): return
         custom="Custom / Пользовательский"
+        for button in self.preset_buttons.values():
+            button.setChecked(False)
         if self.shader.currentText()!=custom:
             self.shader.blockSignals(True); self.shader.setCurrentText(custom); self.shader.blockSignals(False)
     def apply_shader(self,name):
-        if name not in SHADER_PRESETS or not hasattr(self,"rows"): return
+        if name not in SHADER_PRESETS:
+            self.mark_shader_custom()
+            return
+        self.profile.setCurrentIndex(-1)
+        self.shader.blockSignals(True)
+        self.shader.setCurrentText(name)
+        self.shader.blockSignals(False)
+        for preset, button in self.preset_buttons.items():
+            button.setChecked(preset == name)
         self._applying_shader=True
         data=SHADER_PRESETS[name]
         self.lut.setCurrentText(data.get("lut","Natural"))
@@ -1082,6 +1176,7 @@ class MainWindow(QMainWindow):
         ready=ensure_cuda_setup(self,force=True)
         self.gpus=detect_nvidia(); self.gpu=self.gpus[0] if self.gpus else {}
         self.gpu_label.setText(self.gpu_text())
+        self.cuda_idle = "CUDA READY" if ready or load_cuda_runtime() else "CPU"
         self.cuda_status_label.setText("CUDA READY / CUDA ГОТОВА" if ready or load_cuda_runtime() else "CPU FALLBACK / РЕЗЕРВНЫЙ CPU · CUDA НЕ АКТИВНА")
         if self.worker and self.worker.isRunning():
             QMessageBox.information(self,"Restart capture / Перезапуск захвата","Reconnect the capture device to initialize the new CUDA backend.\nПереподключите карту захвата, чтобы активировать новый CUDA backend.")
@@ -1113,7 +1208,7 @@ class MainWindow(QMainWindow):
         path,_=QFileDialog.getOpenFileName(self,"Select Tesseract OCR executable / Выберите исполняемый файл Tesseract OCR","","Tesseract executable / Исполняемый файл Tesseract (*.exe)")
         if path:
             self.tesseract_path=path
-            self.hud_side_status.setText("OCR: custom path / пользовательский путь")
+
             settings=read_json(SETTINGS_FILE,{})
             settings["tesseract_path"]=path
             write_json(SETTINGS_FILE,settings)
@@ -1121,23 +1216,27 @@ class MainWindow(QMainWindow):
             if self.hud_worker and self.hud_worker.isRunning():
                 self.hud_worker.tesseract_path=path
     def update_hud_text(self,text):
+        if self.hud_worker is None or self.sender() != self.hud_worker:
+            return
         if hasattr(self,"hud_text_label"):
             self.hud_text_label.setText(text[:500])
         self.hud_overlay.setText(text[:500])
+        self.hud_overlay.setFixedWidth(min(self.preview.width()-24,440))
         self.hud_overlay.adjustSize()
-        self.hud_overlay.setFixedWidth(440)
+        self.hud_overlay.setVisible(bool(text) and self.hud_enabled.isChecked() and self.signal_timeout.isActive())
         self.hud_overlay.raise_()
         if self.fullscreen and self.fullscreen.isVisible():
+            self.fullscreen.hud_overlay.setVisible(not self.hud_overlay.isHidden())
             self.fullscreen.set_hud_text(text)
     def update_hud_status(self,text):
-        self.hud_status.setText(text)
-        if hasattr(self,"hud_side_status"):
-            self.hud_side_status.setText("OCR: "+text[:110])
+        if self.hud_worker and self.sender() == self.hud_worker:
+            self.hud_status.setText(text)
+
     def toggle_hud(self,enabled):
         if not hasattr(self,"hud_status"):
             return
         if enabled:
-            self.hud_overlay.setText("SMART HUD / ИГРОВОЙ HUD · OCR starts on HDMI connect / запустится при подключении HDMI")
+            self.hud_overlay.clear()
             if self.worker and self.worker.isRunning() and (self.hud_worker is None or not self.hud_worker.isRunning()):
                 self.hud_worker=SmartHUDWorker(self.tesseract_path,self.ocr_lang.currentData())
                 self.hud_worker.text.connect(self.update_hud_text)
@@ -1150,7 +1249,11 @@ class MainWindow(QMainWindow):
             if self.hud_worker:
                 self.hud_worker.stop()
                 self.hud_worker=None
-            self.hud_overlay.setText("SMART HUD / ИГРОВОЙ HUD · OFF / ВЫКЛЮЧЕН")
+            self.hud_overlay.clear()
+            self.hud_overlay.hide()
+            self.hud_text_label.setText("—")
+            if self.fullscreen:
+                self.fullscreen.hud_overlay.hide()
     def set_mode(self,m): self.mode=m; self.push()
     def connect_capture(self):
         self.disconnect_capture()
@@ -1166,7 +1269,10 @@ class MainWindow(QMainWindow):
         self.worker.status.connect(self.set_status)
         self.worker.metrics.connect(self.update_metrics)
         self.worker.start()
-        self.status.setText("CONNECTING / ПОДКЛЮЧЕНИЕ…")
+        self.status.setText(local("Connecting…","Подключение…"))
+        self.device.setEnabled(False)
+        self.connect_button.setEnabled(False)
+        self.stop_button.setEnabled(True)
     def disconnect_capture(self):
         if self.worker:
             self.worker.stop()
@@ -1174,20 +1280,58 @@ class MainWindow(QMainWindow):
         if self.hud_worker:
             self.hud_worker.stop()
             self.hud_worker=None
-        self.status.setText("DISCONNECTED / НЕ ПОДКЛЮЧЕНО")
+        self.device.setEnabled(True)
+        self.connect_button.setEnabled(True)
+        self.stop_button.setEnabled(False)
+        self.reset_monitor()
+        self.hud_status.setText("Tesseract OCR" if self.tesseract_path else local("OCR unavailable","OCR не найден"))
+
+    def reset_monitor(self):
+        self.signal_timeout.stop()
+        self.status.setText(local("No frames","Нет кадров") if self.worker else "●  OFFLINE")
+        self.status.setStyleSheet("color:#abb8cd")
+        self.preview.setText(self.standby)
+        self.hud_overlay.clear()
+        self.hud_overlay.hide()
+        self.hud_text_label.setText("—")
+        self.last_metrics = {}
+        for metric in self.metric_labels.values():
+            metric.setText("—")
+        self.cuda_status_label.setText(self.cuda_idle)
+        if self.fullscreen:
+            self.fullscreen.label.setText(self.standby)
+            self.fullscreen.hud_overlay.hide()
+
     def set_status(self,s,ok):
-        self.status.setText(("● CONNECTED / ПОДКЛЮЧЕНО · " if ok else "● DISCONNECTED / ОТКЛЮЧЕНО · ")+s)
-        if not ok and "Не удалось" in s: QMessageBox.warning(self,"Capture error / Ошибка захвата",s)
+        if self.worker is None or self.sender() != self.worker:
+            return
+        if ok:
+            self.status.setText(self.standby)
+        else:
+            self.disconnect_capture()
+            if "Не удалось" in s:
+                QMessageBox.warning(self,"Capture error / Ошибка захвата",s)
+
     def show_frame(self,q):
-        pix=QPixmap.fromImage(q).scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation)
-        self.preview.setPixmap(pix)
-        if self.fullscreen and self.fullscreen.isVisible(): self.fullscreen.show_frame(pix)
+        if self.worker is None or self.sender() != self.worker:
+            return
+        if not self.signal_timeout.isActive():
+            self.status.setStyleSheet("color:#75eed3;font-weight:700")
+        self.signal_timeout.start(2500)
+        self.status.setText(f"●  LIVE   {q.width()} × {q.height()}")
+        pix=QPixmap.fromImage(q)
+        self.preview.setPixmap(pix.scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        if self.fullscreen and self.fullscreen.isVisible():
+            self.fullscreen.show_frame(pix)
+
     def update_metrics(self,m):
+        if self.worker is None or self.sender() != self.worker:
+            return
         self.last_metrics=m
         for k,v in m.items():
             if k in self.metric_labels:self.metric_labels[k].setText(str(v))
         if "cuda" in m:
-            self.cuda_status_label.setText("CUDA ACTIVE / CUDA АКТИВНА" if "yes" in str(m["cuda"]).lower() or "cuda" in str(m["cuda"]).lower() else "CPU FALLBACK / РЕЗЕРВНЫЙ CPU")
+            self.cuda_status_label.setText("CUDA · " + str(m["cuda"]))
     def apply_profile(self,name):
         data=PROFILES.get(name,self.custom.get(name))
         if not data:return
@@ -1205,7 +1349,7 @@ class MainWindow(QMainWindow):
             self.profile.setCurrentText(name.strip())
     def export_preset(self):
         path,_=QFileDialog.getSaveFileName(self,"Export community preset / Экспорт пресета сообщества","GtaUmerla.gtupreset","GtaUmerla preset (*.gtupreset)")
-        if path: write_json(Path(path),{"schema":"gtau-preset-v1","beta":True,"name":self.profile.currentText(),"data":self.profile_data()})
+        if path: write_json(Path(path),{"schema":"gtau-preset-v1","beta":True,"name":self.profile.currentText() or self.shader.currentText(),"data":self.profile_data()})
     def import_preset(self):
         path,_=QFileDialog.getOpenFileName(self,"Import preset / Импорт пресета","","GtaUmerla preset (*.gtupreset *.json)")
         if not path:return
@@ -1219,13 +1363,16 @@ class MainWindow(QMainWindow):
             self.profile.setCurrentText(name); self.apply_profile(name)
         except Exception as e: QMessageBox.warning(self,"Invalid preset / Ошибка пресета",str(e))
     def toggle_latency(self):
-        self.low_latency=not self.low_latency; self.latency.setText("Low Input Lag / Низкая задержка: ON / ВКЛ" if self.low_latency else "Low Input Lag / Низкая задержка: OFF / ВЫКЛ")
-        if self.low_latency:
-            self.rows["grain"].slider.setValue(0); self.rows["fog"].slider.setValue(0)
+        self.low_latency=self.latency.isChecked()
+        for key in ("grain","fog"):
+            self.rows[key].setEnabled(not self.low_latency)
         self.push()
     def open_fullscreen(self):
-        self.fullscreen=Fullscreen(self)
-        if self.preview.pixmap():self.fullscreen.show_frame(self.preview.pixmap())
+        if not self.fullscreen:
+            self.fullscreen=Fullscreen(self)
+        if self.signal_timeout.isActive():
+            self.fullscreen.show_frame(self.preview.pixmap())
+        self.fullscreen.hud_overlay.setVisible(not self.hud_overlay.isHidden())
         self.fullscreen.set_hud_text(self.hud_overlay.text())
         self.fullscreen.showFullScreen()
     def pick_ls(self):
@@ -1307,7 +1454,7 @@ def main():
     app=QApplication(sys.argv); app.setStyle("Fusion")
     splash=QLabel("GtaUmerla  ·  0.4.0 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
     splash.setWindowFlags(Qt.SplashScreen|Qt.FramelessWindowHint); splash.setAlignment(Qt.AlignCenter)
-    splash.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10152d,stop:0.55 #20213a,stop:1 #101d29);color:#d4ff86;font:bold 22px 'Segoe UI';padding:48px;border:2px solid #536d45;border-radius:18px")
+    splash.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10152d,stop:0.55 #20213a,stop:1 #101d29);color:#75eed3;font:bold 22px 'Segoe UI';padding:48px;border:2px solid #418b81;border-radius:18px")
     splash.show(); app.processEvents(); ensure_cuda_setup(); app.processEvents(); win=MainWindow()
     from PySide6.QtCore import QTimer
     QTimer.singleShot(800,splash.close); QTimer.singleShot(800,win.show)
