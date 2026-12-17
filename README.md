@@ -17,9 +17,16 @@
 
 1. Подключите PS5 к HDMI-входу карты захвата, а карту к компьютеру с Windows 11 x64. Для минимальной задержки выведите изображение на телевизор через HDMI passthrough.
 2. В [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) откройте последний релиз и скачайте **GtaUmerla.exe** из Assets. ZIP с исходниками и артефакты Actions для запуска не нужны.
-3. Выберите номер устройства и нажмите **Подключить HDMI**. Дождитесь LIVE. Начните с Clean HDR Lite или Performance. Сравните результат с оригиналом в режиме A/B.
+3. Нажмите **Обновить**, выберите USB-карту **по названию** (например, USB Video или HDMI Capture), оставьте **Авто** и нажмите **Подключить**. Дождитесь LIVE. Начните с Clean HDR Lite или Performance. Сравните результат с оригиналом в режиме A/B.
 
-## Что нового в 0.5.0 BETA
+### Если на ноутбуке чёрный экран
+
+1. Проверьте подключение **PS5 → HDMI IN карты → USB 3.0 ноутбука**. В списке выберите карту, а не встроенную веб-камеру. После переподключения нажмите «Обновить».
+2. Закройте OBS, «Камеру» и другие программы захвата. В параметрах конфиденциальности Windows проверьте разрешение для классических приложений на доступ к камере.
+3. В «Авто» приложение проверяет формат драйвера и запасные режимы MJPEG. Можно отключить захват и выбрать **720p30**, **1080p30** или **1080p60**. Фактическое разрешение отображается над видео.
+4. Если карта видна, но сигнала нет, проверьте источник вне приложения в «Камере» Windows, затем закройте её. Для игровой трансляции проверьте совместимость HDMI-сигнала и HDCP. Защищённые видеосервисы не предназначены для захвата.
+
+## Что нового в 0.5.1 BETA
 
 | Раздел | Что попробовать |
 | --- | --- |
@@ -52,7 +59,7 @@ Tesseract с английскими и русскими моделями вхо�
 
 ## English
 
-**Miami Studio 0.5.0 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Connect the card, select the device index and click **Connect HDMI**. Use HDMI passthrough to a TV for the lowest input latency.
+**Miami Studio 0.5.1 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. Use HDMI passthrough to a TV for the lowest input latency.
 
 - **Image** offers seven presets and a CPU neural filter for detail and noise. Set strength to zero to bypass it. The network is trained on procedural edges and noise. Its weights and [training script](tools/train_detail.py) are included in this repository.
 - **Smart HUD** uses bundled English and Russian OCR. For offline English-to-Russian subtitles choose English and download the optional Argos model once (196 MB, SHA-256 checked). Frames and recognized text stay on your PC. Text recognition and translations may be inaccurate.

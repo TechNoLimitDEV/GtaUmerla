@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from collections import deque
 
 import cv2
+import usb_capture
 from studio_engine import MODEL, ModelDownload, RussianTranslator, scan_hud, restore, detail_table
 import numpy as np
 import psutil
@@ -27,7 +28,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPush
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
-APP_VERSION = "0.5.0 BETA"
+APP_VERSION = "0.5.1 BETA"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GtaUmerla"
 APP_DIR.mkdir(parents=True, exist_ok=True)
 CUDA_RUNTIME_DIR = APP_DIR / "cuda_runtime"
@@ -216,7 +217,8 @@ def detect_nvidia():
     if not exe: return []
     try:
         out = subprocess.run([exe, "--query-gpu=name,memory.total,memory.used,driver_version,utilization.gpu,temperature.gpu",
-            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=3, check=True).stdout
+            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=1, check=True,
+            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)).stdout
         result = []
         for line in out.splitlines():
             parts = [x.strip() for x in line.split(",")]
@@ -702,6 +704,7 @@ class CaptureWorker(QThread):
     def __init__(self,index,low_latency=False,auto_optimize=True,hud_worker=None):
         super().__init__()
         self.index=index
+        self.input_mode="auto"
         self.stop_event=threading.Event()
         self.lock=threading.Lock()
         self.opts=dict(PROFILES["Natural"])
@@ -724,32 +727,32 @@ class CaptureWorker(QThread):
         self.stop_event.set()
         self.wait()
     def run(self):
-        cap=cv2.VideoCapture(self.index,cv2.CAP_DSHOW)
-        if not cap.isOpened():
-            cap.release()
-            self.status.emit("Cannot open capture device / Не удалось открыть карту захвата. Check device and driver / Проверьте устройство и драйвер.",False)
-            return
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH,1920)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT,1080)
-        cap.set(cv2.CAP_PROP_FPS,60)
-        cap.set(cv2.CAP_PROP_BUFFERSIZE,1)
-        w=int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        h=int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        source_fps=cap.get(cv2.CAP_PROP_FPS) or 60
-        target_ms=1000.0/max(source_fps,1)
+        try:
+            self.capture()
+        except Exception as exc:
+            if not self.stop_event.is_set():
+                self.status.emit(str(exc)[:180],False)
+
+    def capture(self):
         detail_table()
-        self.status.emit(f"HDMI {w}×{h} · {source_fps:.0f} FPS · {self.engine.backend_name} / режим обработки",True)
         n=0
         over=0
         cuda_frames=0
         t0=time.perf_counter()
         last_hud=0.0
         frame_times=deque(maxlen=120)
-        while not self.stop_event.is_set():
-            ok,original=cap.read()
-            if not ok:
-                time.sleep(.004)
-                continue
+        last_info=None
+        def report(message):
+            nonlocal last_info
+            if message!=last_info:
+                self.status.emit(message,True)
+                last_info=message
+        stream=usb_capture.frames(self.index,self.input_mode,self.stop_event,report)
+        for original,source_fps,backend,dark in stream:
+            if not dark:
+                report(f"{backend}  ·  {original.shape[1]} × {original.shape[0]}  ·  {source_fps:g} FPS")
+            if not n and not frame_times:
+                t0=time.perf_counter()
             if original.shape[1] > 1920 or original.shape[0] > 1080:
                 scale = min(1920.0 / original.shape[1], 1080.0 / original.shape[0])
                 original = cv2.resize(original, (int(original.shape[1] * scale), int(original.shape[0] * scale)), interpolation=cv2.INTER_AREA)
@@ -823,8 +826,7 @@ class CaptureWorker(QThread):
                 over=0
                 cuda_frames=0
                 t0=now
-        cap.release()
-        self.status.emit("Захват остановлен",False)
+
 
 
 def local(en, ru):
@@ -854,7 +856,7 @@ QPushButton:checked, QTabBar::tab:selected {color:#ffd8fc; background:#422252; b
 QPushButton#primary {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #ff84c2, stop:1 #bc96ff);color:#1b0e2d; font-weight:700}
 QPushButton#primary:hover {background:#a6ffeb}
 QPushButton:focus, QComboBox:focus, QSpinBox:focus, QCheckBox:focus {border:1px solid #b6a5ff}
-QPushButton:disabled {color:#8995ac; background:#241c39}
+QPushButton#primary:disabled, QPushButton:disabled {color:#8995ac; background:#241c39}
 QTabWidget::pane, QScrollArea {border:0}
 QTabBar::tab {background:rgba(29,23,53,206); color:#b8c5dc; border-radius:7px; padding:10px 7px; margin:0 2px; border:1px solid transparent}
 QTabBar::tab:hover {color:white; border-color:#62779a}
@@ -1157,12 +1159,15 @@ class MainWindow(QMainWindow):
         label(header, "GtaUmerla", "brand")
         label(header, "MIAMI   "+APP_VERSION, "edition")
         header.addStretch()
-        label(header, local("HDMI device", "Устройство HDMI"))
-        self.device = QSpinBox()
-        self.device.setRange(0,20)
-        self.device.setAccessibleName(local("Capture device","Карта захвата"))
-        header.addWidget(self.device)
-        self.connect_button = action(header, local("Connect HDMI","Подключить HDMI"), self.connect_capture, True)
+        self.device=QComboBox()
+        self.device.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.device.setMinimumWidth(170)
+        self.device.setMaximumWidth(380)
+        self.device.setAccessibleName(local("Video input","Источник видео"))
+        self.device.currentTextChanged.connect(self.device.setToolTip)
+        header.addWidget(self.device,1)
+        self.rescan=action(header,local("Refresh","Обновить"),self.refresh_devices)
+        self.connect_button = action(header, local("Connect","Подключить"), self.connect_capture, True)
         self.stop_button = action(header, local("Disconnect","Отключить"), self.disconnect_capture)
         self.stop_button.setEnabled(False)
 
@@ -1180,11 +1185,19 @@ class MainWindow(QMainWindow):
         heading = QHBoxLayout()
         pv.addLayout(heading)
         self.status = label(heading, "●  OFFLINE","signal")
+        self.input_mode=QComboBox()
+        self.input_mode.setAccessibleName(local("Input format","Формат захвата"))
+        self.input_mode.addItem(local("Auto","Авто"),"auto")
+        for fmt in ("720p30","1080p30","1080p60"):
+            self.input_mode.addItem(fmt,fmt)
+        heading.addWidget(self.input_mode)
         heading.addStretch()
         self.latency = action(heading, local("Low latency","Низкая задержка"), self.toggle_latency)
         self.latency.setCheckable(True)
         self.latency.setToolTip(local("Temporarily disable grain and fog","Временно отключить зерно и туман"))
         action(heading, local("Fullscreen  F11","На весь экран  F11"), self.open_fullscreen)
+        self.source_info=label(pv,"","muted",True)
+        self.source_info.setTextFormat(Qt.PlainText)
         self.standby = local("Waiting for HDMI","Ожидание HDMI")
         self.preview = Monitor(self.standby)
         self.preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
@@ -1406,6 +1419,7 @@ class MainWindow(QMainWindow):
         action(profiles,local("Report a bug","Сообщить об ошибке"),lambda:__import__("webbrowser").open(TELEGRAM))
 
         self.setup_updates(root,profiles)
+        self.refresh_devices()
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
@@ -1640,7 +1654,41 @@ class MainWindow(QMainWindow):
             if self.fullscreen:
                 self.fullscreen.hud_overlay.hide()
     def set_mode(self,m): self.mode=m; self.push()
+    def refresh_devices(self):
+        previous=self.device.currentData()
+        self.device.clear()
+        self.device.setPlaceholderText(local("No video inputs","Нет источников"))
+        try:
+            sources=usb_capture.discover()
+        except Exception as exc:
+            self.source_info.setText(local("Device scan failed","Ошибка поиска устройств")+" · "+str(exc)[:120])
+            self.connect_button.setEnabled(False)
+            return
+        for i,source in enumerate(sources):
+            title=source.name
+            if sum(d.name==title for d in sources)>1:
+                title+=" · "+("DS" if source.routes[0][0]==cv2.CAP_DSHOW else "MF")+" "+str(source.routes[0][1]+1)
+            self.device.addItem(title,source)
+            if previous and previous.key==source.key:
+                self.device.setCurrentIndex(i)
+        if sources and self.device.currentIndex()<0:
+            self.device.setCurrentIndex(0)
+        self.connect_button.setEnabled(bool(sources))
+        self.source_info.setText(local("Select the USB capture card. Start with Auto.",
+            "Выберите USB-карту захвата. Начните с режима «Авто».") if sources else
+            local("Connect a USB capture card and click Refresh.",
+                  "Подключите карту к USB 3.0 и нажмите «Обновить»."))
+
     def connect_capture(self):
+        selected=self.device.currentData()
+        if selected is None:
+            return
+        self.refresh_devices()
+        selected_now=self.device.currentData()
+        if not selected_now or selected_now.key!=selected.key:
+            self.source_info.setText(local("Input changed. Select the device again.",
+                                           "Устройство изменилось. Выберите источник заново."))
+            return
         self.disconnect_capture()
         self.hud_worker=None
         if self.hud_enabled.isChecked():
@@ -1648,14 +1696,17 @@ class MainWindow(QMainWindow):
             self.configure_hud(); self.hud_worker.text.connect(self.update_hud_text)
             self.hud_worker.status.connect(self.update_hud_status)
             self.hud_worker.start()
-        self.worker=CaptureWorker(self.device.value(),self.low_latency,self.auto_optimize.isChecked(),self.hud_worker)
+        self.worker=CaptureWorker(selected_now,self.low_latency,self.auto_optimize.isChecked(),self.hud_worker)
         self.worker.configure(dict(self.options(),target=self.frame_target.currentData()),self.mode,self.low_latency,self.auto_optimize.isChecked())
+        self.worker.input_mode=self.input_mode.currentData()
         self.worker.frame.connect(self.show_frame)
         self.worker.status.connect(self.set_status)
         self.worker.metrics.connect(self.update_metrics)
         self.worker.start()
-        self.status.setText(local("Connecting…","Подключение…"))
+        self.status.setText(local("Opening","Запуск"))
         self.device.setEnabled(False)
+        self.rescan.setEnabled(False)
+        self.input_mode.setEnabled(False)
         self.connect_button.setEnabled(False)
         self.stop_button.setEnabled(True)
     def disconnect_capture(self):
@@ -1666,7 +1717,10 @@ class MainWindow(QMainWindow):
             self.hud_worker.stop()
             self.hud_worker=None
         self.device.setEnabled(True)
-        self.connect_button.setEnabled(True)
+        self.rescan.setEnabled(True)
+        self.input_mode.setEnabled(True)
+        self.source_info.setText(local("Select a video input","Выберите источник видео"))
+        self.connect_button.setEnabled(bool(self.device.count()))
         self.stop_button.setEnabled(False)
         self.reset_monitor()
         self.hud_status.setText("Tesseract OCR" if self.tesseract_path else local("OCR unavailable","OCR не найден"))
@@ -1695,11 +1749,19 @@ class MainWindow(QMainWindow):
         if self.worker is None or self.sender() != self.worker:
             return
         if ok:
-            self.status.setText(self.standby)
+            if s=="black":
+                self.source_info.setText(local("Black video. Check HDMI IN, the console and capture format.",
+                    "Чёрный кадр. Проверьте HDMI IN, сигнал консоли и формат захвата."))
+            else:
+                self.source_info.setText(s)
+            return
+        self.disconnect_capture()
+        if s=="no-video":
+            self.source_info.setText(local(
+                "No video. Close OBS and Camera, allow desktop camera access, check HDMI IN and PS5 HDCP. Try 720p30 on USB 3.0.",
+                "Нет видео. Закройте OBS и «Камеру», проверьте доступ к камере в Windows, HDMI IN и HDCP на PS5. Попробуйте USB 3.0 и 720p30."))
         else:
-            self.disconnect_capture()
-            if "Не удалось" in s:
-                QMessageBox.warning(self,"Capture error / Ошибка захвата",s)
+            self.source_info.setText(local("Capture error","Ошибка захвата")+" · "+s)
 
     def show_frame(self,q):
         if self.worker is None or self.sender() != self.worker:
@@ -1707,7 +1769,7 @@ class MainWindow(QMainWindow):
         if not self.signal_timeout.isActive():
             self.status.setStyleSheet("color:#75eed3;font-weight:700")
         self.signal_timeout.start(2500)
-        self.status.setText(f"●  LIVE   {q.width()} × {q.height()}")
+        self.status.setText("●  LIVE")
         pix=QPixmap.fromImage(q)
         self.preview.setPixmap(pix.scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation))
         if self.fullscreen and self.fullscreen.isVisible():
@@ -1816,6 +1878,8 @@ def run_self_test():
         window=MainWindow()
         stage="Neural engine and offline translation runtime"
         import ctranslate2, sentencepiece
+        if sys.platform=="win32":
+            from cv2_enumerate_cameras.windows_backend import cameras_generator
         assert ctranslate2.Translator and sentencepiece.SentencePieceProcessor
         detail_table()
         stage="UI component validation"
@@ -1855,7 +1919,7 @@ def run_self_test():
 
 def main():
     app=QApplication(sys.argv); app.setStyle("Fusion")
-    splash=QLabel("GtaUmerla  ·  0.5.0 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
+    splash=QLabel("GtaUmerla  ·  0.5.1 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
     splash.setWindowFlags(Qt.SplashScreen|Qt.FramelessWindowHint); splash.setAlignment(Qt.AlignCenter)
     splash.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10152d,stop:0.55 #20213a,stop:1 #101d29);color:#75eed3;font:bold 22px 'Segoe UI';padding:48px;border:2px solid #d677ce;border-radius:18px")
     splash.show(); app.processEvents(); ensure_cuda_setup(); app.processEvents(); win=MainWindow()

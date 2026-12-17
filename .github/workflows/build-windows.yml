@@ -71,7 +71,7 @@ jobs:
       - name: Build diagnostic EXE / Собрать диагностический EXE
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --console --name GtaUmerlaSmoke --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging --collect-all ctranslate2 --collect-all sentencepiece --add-data "detail_weights.json;." main.py
+          python -m PyInstaller --noconfirm --clean --onefile --console --name GtaUmerlaSmoke --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging --collect-all ctranslate2 --collect-all sentencepiece --collect-all cv2_enumerate_cameras --add-data "detail_weights.json;." main.py
           if (!(Test-Path "dist\GtaUmerlaSmoke.exe")) { throw "GtaUmerlaSmoke.exe was not created." }
           if ((Get-Item "dist\GtaUmerlaSmoke.exe").Length -lt 30000000) { throw "Diagnostic EXE is unexpectedly small; bundled OCR may be missing." }
 
@@ -91,7 +91,7 @@ jobs:
       - name: Build final Windows GUI EXE / Собрать финальный GUI EXE
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name GtaUmerla --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging --collect-all ctranslate2 --collect-all sentencepiece --add-data "detail_weights.json;." main.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name GtaUmerla --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging --collect-all ctranslate2 --collect-all sentencepiece --collect-all cv2_enumerate_cameras --add-data "detail_weights.json;." main.py
           if (!(Test-Path "dist\GtaUmerla.exe")) { throw "GtaUmerla.exe was not created." }
           if ((Get-Item "dist\GtaUmerla.exe").Length -lt 30000000) { throw "Final EXE is unexpectedly small; bundled OCR may be missing." }
 
@@ -140,13 +140,14 @@ jobs:
             ### Русский
             Скачайте **GtaUmerla.exe** из Assets ниже. Сборка для Windows 11 x64.
 
+            - **USB 3.0** · Нажмите «Обновить», выберите карту по имени и нажмите «Подключить». При чёрном экране попробуйте 720p30. Исправлен запуск nvidia-smi с видимым окном консоли.
             - Интерфейс Miami с полупрозрачными панелями и неоновыми градиентами.
             - Нейрообработка яркости для снижения шума и коррекции деталей. При 0% фильтр выключен.
             - Smart HUD распознаёт задания и субтитры. Выберите English и скачайте модель Argos один раз (196 МБ) для локального перевода EN → RU.
             - F8 включает оверлей с графиком времени обработки. F11 открывает полный экран. Автоподбор качества учитывает выбранный бюджет кадра.
 
             ### English
-            Download **GtaUmerla.exe** below for Windows 11 x64. Miami Studio adds neural detail restoration, HUD region selection, optional offline English-to-Russian subtitle translation, an F8 performance overlay and adjustable processing budgets. English and Russian OCR are bundled. CUDA remains optional.
+            Download **GtaUmerla.exe** below for Windows 11 x64. Select your USB capture device by name. Auto mode tries native video and MJPEG profiles. Miami Studio adds neural detail restoration, HUD region selection, optional offline English-to-Russian subtitle translation, an F8 performance overlay and adjustable processing budgets. English and Russian OCR are bundled. CUDA remains optional.
 
             [Инструкция / Guide](https://github.com/TechNoLimitDEV/GtaUmerla#readme) · [Issues](https://github.com/TechNoLimitDEV/GtaUmerla/issues)
 
