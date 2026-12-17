@@ -17,12 +17,13 @@ except Exception:
     cp = None
     cp_gaussian_filter = None
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QImage, QPixmap, QIcon, QPainter, QLinearGradient, QColor, QPen, QBrush, QFont, QPolygon
+from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
-APP_VERSION = "0.2.0 BETA"
+APP_VERSION = "0.4.0 BETA"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GtaUmerla"
 APP_DIR.mkdir(parents=True, exist_ok=True)
 CUDA_RUNTIME_DIR = APP_DIR / "cuda_runtime"
@@ -62,6 +63,101 @@ def write_json(path, value):
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(path)
+
+
+
+def resource_path(relative):
+    """Resolve a resource both in source runs and PyInstaller one-file builds."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / relative
+
+
+def find_bundled_tesseract():
+    candidates = [
+        resource_path("tesseract/tesseract.exe"),
+        APP_DIR / "tesseract" / "tesseract.exe",
+        Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
+        Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe")
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which("tesseract") or ""
+
+
+def make_hero_art(width=320, height=420):
+    """Draw the app's neon Vice City-inspired brand art without external assets."""
+    pix = QPixmap(width, height)
+    pix.fill(QColor("#0a1020"))
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    sky = QLinearGradient(0, 0, 0, height)
+    sky.setColorAt(0.0, QColor("#11152f"))
+    sky.setColorAt(0.42, QColor("#63305f"))
+    sky.setColorAt(0.72, QColor("#e77b69"))
+    sky.setColorAt(1.0, QColor("#101d2a"))
+    p.fillRect(0, 0, width, height, sky)
+    # Sunset / Закат
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#ffcf83"))
+    p.drawEllipse(int(width*.59), int(height*.18), int(width*.30), int(width*.30))
+    # Skyline / Городской силуэт
+    p.setBrush(QColor("#17233a"))
+    skyline = [
+        (0,.54,.13,.31),(.12,.45,.12,.40),(.23,.51,.11,.34),
+        (.34,.39,.13,.46),(.47,.48,.10,.37),(.57,.43,.12,.42),
+        (.69,.51,.12,.34),(.81,.46,.12,.39),(.91,.55,.12,.30)
+    ]
+    for x,y,w,h in skyline:
+        p.drawRoundedRect(int(x*width),int(y*height),int(w*width),int(h*height),4,4)
+    p.setPen(QPen(QColor("#ffbd77"),1))
+    for bx,by,bw,bh in skyline:
+        for row in range(3):
+            for col in range(2):
+                xx=int((bx+.025+col*.045)*width)
+                yy=int((by+.05+row*.07)*height)
+                p.drawPoint(xx,yy)
+    # Palm tree / Пальма
+    p.setPen(QPen(QColor("#101b29"),max(4,int(width*.018)),Qt.SolidLine,Qt.RoundCap))
+    p.drawLine(int(width*.15),int(height*.83),int(width*.22),int(height*.30))
+    p.setPen(QPen(QColor("#122b2d"),max(3,int(width*.014)),Qt.SolidLine,Qt.RoundCap))
+    cx,cy=int(width*.22),int(height*.30)
+    for ex,ey in [(-.18,-.10),(-.15,-.22),(-.04,-.18),(.08,-.22),(.19,-.13),(.20,-.02),(.06,.02)]:
+        p.drawLine(cx,cy,int(cx+ex*width),int(cy+ey*height))
+    # Two original silhouettes / Два оригинальных силуэта
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#101522"))
+    p.drawEllipse(int(width*.38),int(height*.34),int(width*.12),int(height*.12))
+    p.drawEllipse(int(width*.53),int(height*.38),int(width*.11),int(height*.11))
+    p.drawRoundedRect(int(width*.35),int(height*.45),int(width*.18),int(height*.25),18,18)
+    p.drawRoundedRect(int(width*.51),int(height*.48),int(width*.16),int(height*.22),18,18)
+    # Sports car / Спорткар
+    car = QPolygon([
+        QPoint(int(width*.08),int(height*.78)), QPoint(int(width*.17),int(height*.70)),
+        QPoint(int(width*.34),int(height*.68)), QPoint(int(width*.45),int(height*.74)),
+        QPoint(int(width*.85),int(height*.74)), QPoint(int(width*.94),int(height*.80)),
+        QPoint(int(width*.92),int(height*.86)), QPoint(int(width*.10),int(height*.86))
+    ])
+    p.setBrush(QColor("#111827"))
+    p.setPen(QPen(QColor("#c7ff72"),max(2,int(width*.008))))
+    p.drawPolygon(car)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#090d17"))
+    p.drawEllipse(int(width*.22),int(height*.82),int(width*.13),int(width*.13))
+    p.drawEllipse(int(width*.68),int(height*.82),int(width*.13),int(width*.13))
+    p.setBrush(QColor("#8ce8e8"))
+    p.drawRoundedRect(int(width*.37),int(height*.72),int(width*.18),int(height*.055),5,5)
+    # Wordmark / Логотип
+    p.setPen(QColor("#d3ff83"))
+    font=QFont("Segoe UI",max(12,int(width*.075)),QFont.Bold)
+    p.setFont(font)
+    p.drawText(int(width*.07),int(height*.12),"GtaUmerla")
+    p.setPen(QColor("#e2d7ee"))
+    p.setFont(QFont("Segoe UI",max(7,int(width*.026)),QFont.DemiBold))
+    p.drawText(int(width*.08),int(height*.16),"VISUAL ENHANCEMENT STUDIO")
+    p.end()
+    return pix
+
 
 def detect_nvidia():
     exe = shutil.which("nvidia-smi")
@@ -422,7 +518,7 @@ class SmartHUDWorker(QThread):
     status=Signal(str)
     def __init__(self,tesseract_path="",language="eng"):
         super().__init__()
-        self.tesseract_path=tesseract_path
+        self.tesseract_path=tesseract_path or find_bundled_tesseract()
         self.language=language
         self._lock=threading.Lock()
         self._latest_frame=None
@@ -465,7 +561,9 @@ class SmartHUDWorker(QThread):
                     frame=cv2.resize(frame,(int(width*scale),int(height*scale)),interpolation=cv2.INTER_AREA)
                 gray=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
                 gray=cv2.threshold(gray,0,255,cv2.THRESH_BINARY+cv2.THRESH_OTSU)[1]
-                raw=pytesseract.image_to_string(gray,lang=self.language,config="--oem 3 --psm 6",timeout=2)
+                data_dir=Path(exe).parent / "tessdata"
+                config=f'--oem 3 --psm 6 --tessdata-dir "{data_dir}"' if data_dir.is_dir() else "--oem 3 --psm 6"
+                raw=pytesseract.image_to_string(gray,lang=self.language,config=config,timeout=2)
                 self.text.emit(summarize_hud_text(raw))
                 self.status.emit("OCR active / OCR активен · visible text scan every ~1.5 sec / анализ видимого текста каждые ~1,5 сек")
                 self._last_message=""
@@ -714,11 +812,12 @@ class MainWindow(QMainWindow):
         self.gpu=self.gpus[0] if self.gpus else {}
         settings=read_json(SETTINGS_FILE,{})
         self.ls_path=settings.get("ls_path","")
-        self.tesseract_path=settings.get("tesseract_path","")
+        self.tesseract_path=settings.get("tesseract_path","") or find_bundled_tesseract()
         self.custom=read_json(PRESETS_FILE,{})
         self.rows={}
         self.fullscreen=None
         self.last_metrics={}
+        self.setWindowIcon(QIcon(make_hero_art(256,256)))
         self.build_ui(); self.apply_shader("Clean HDR Lite / Чистый HDR Lite")
     def panel(self):
         p=QFrame(); p.setObjectName("panel"); return p
