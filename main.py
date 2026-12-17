@@ -822,96 +822,245 @@ class MainWindow(QMainWindow):
     def panel(self):
         p=QFrame(); p.setObjectName("panel"); return p
     def build_ui(self):
+        self.setMinimumSize(1180,740)
         self.setStyleSheet("""
-        QMainWindow,QWidget{background:#0a1019;color:#edf3fa;font-family:'Segoe UI';font-size:10pt}
-        QLabel#brand{color:#c7ff72;font-size:25pt;font-weight:800}
-        QLabel#section{color:#c7ff72;font-weight:800}
-        QLabel#muted{color:#91a1b5}
-        QFrame#panel{background:#121d2b;border:1px solid #27394e;border-radius:11px}
-        QPushButton{background:#23354a;border:1px solid #31465e;border-radius:7px;padding:8px 11px;font-weight:600}
-        QPushButton:hover{background:#314b66}
-        QPushButton#primary{background:#c7ff72;color:#10170b;border:0;font-weight:800}
+        QMainWindow,QWidget{background:#080d16;color:#edf4fb;font-family:'Segoe UI';font-size:10pt}
+        QLabel#brand{color:#d4ff86;font-size:24pt;font-weight:900}
+        QLabel#section{color:#d0ff7c;font-size:11pt;font-weight:800}
+        QLabel#muted{color:#94a6bb}
+        QLabel#metricValue{color:#d5ff83;font-size:14pt;font-weight:800}
+        QFrame#panel{background:#111c2b;border:1px solid #27394d;border-radius:14px}
+        QFrame#header{background:#0b1421;border:0;border-bottom:1px solid #26374a}
+        QPushButton{background:#1c2c40;border:1px solid #314860;border-radius:8px;padding:9px 12px;font-weight:650}
+        QPushButton:hover{background:#2b425b;border-color:#8dbb63}
+        QPushButton#primary{background:#caff78;color:#10190d;border:0;font-weight:900}
+        QPushButton#primary:hover{background:#ddff9c}
+        QPushButton#nav{background:transparent;border:0;color:#aab9c9;padding:9px 12px}
+        QPushButton#nav:hover{background:#1a293b;color:#d6ff8a}
+        QPushButton#preset{background:#18263a;border:1px solid #34485c;padding:12px 9px;font-weight:750}
+        QPushButton#preset:hover{background:#253a50;border-color:#caff78}
+        QComboBox,QSpinBox{background:#172638;border:1px solid #30465e;border-radius:7px;padding:7px;color:#eef4fb}
+        QCheckBox{spacing:8px;color:#dbe6f2;font-weight:650}
+        QCheckBox::indicator{width:17px;height:17px}
+        QCheckBox::indicator:unchecked{background:#172638;border:1px solid #52677d;border-radius:4px}
+        QCheckBox::indicator:checked{background:#caff78;border:1px solid #caff78;border-radius:4px}
         QSlider::groove:horizontal{height:6px;background:#26384b;border-radius:3px}
-        QSlider::handle:horizontal{background:#c7ff72;width:14px;margin:-5px 0;border-radius:7px}
-        QComboBox,QSpinBox{background:#172638;border:1px solid #30445b;border-radius:6px;padding:6px}
+        QSlider::handle:horizontal{background:#caff78;width:15px;margin:-5px 0;border-radius:7px}
+        QScrollArea{border:0;background:transparent}
         """)
-        root=QVBoxLayout(); root.setContentsMargins(16,12,16,12); root.setSpacing(9)
-        head=QHBoxLayout(); brand=QLabel("GtaUmerla"); brand.setObjectName("brand"); head.addWidget(brand)
-        sub=QLabel(f"VISUAL ENHANCEMENT STUDIO / СТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ · {APP_VERSION}"); sub.setObjectName("muted"); head.addWidget(sub); head.addStretch()
-        self.gpu_label=QLabel(self.gpu_text()); self.gpu_label.setObjectName("muted"); head.addWidget(self.gpu_label); root.addLayout(head)
-        bar=self.panel(); b=QHBoxLayout(bar); b.addWidget(QLabel("PS5 / HDMI capture · Захват HDMI")); b.addWidget(QLabel("Device / Устройство"))
-        self.device=QSpinBox(); self.device.setRange(0,20); b.addWidget(self.device)
-        connect=QPushButton("Connect / Подключить"); connect.setObjectName("primary"); connect.clicked.connect(self.connect_capture); b.addWidget(connect)
-        stop=QPushButton("Disconnect / Отключить"); stop.clicked.connect(self.disconnect_capture); b.addWidget(stop)
-        self.status=QLabel("DISCONNECTED / НЕ ПОДКЛЮЧЕНО"); self.status.setObjectName("muted"); b.addStretch(); b.addWidget(self.status); root.addWidget(bar)
-        body=QHBoxLayout(); root.addLayout(body,1)
-        left=QVBoxLayout(); body.addLayout(left,3)
-        self.preview=QLabel("GTAUMERLA · HDMI PREVIEW / ПРЕДПРОСМОТР HDMI\n\nConnect / Подключите карту захвата")
-        self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(600,340)
-        self.preview.setStyleSheet("background:#050910;border:1px solid #27394e;border-radius:10px;color:#8192a7;font-size:15pt")
-        self.hud_overlay=QLabel("SMART HUD / ИГРОВОЙ HUD · подключите HDMI",self.preview)
-        self.hud_overlay.setGeometry(14,14,440,88)
-        self.hud_overlay.setWordWrap(True)
-        self.hud_overlay.setStyleSheet("background:rgba(5,10,16,210);color:#c7ff72;border:1px solid #78934c;border-radius:8px;padding:8px;font-size:10pt")
-        self.hud_overlay.raise_()
-        left.addWidget(self.preview,1)
+        host=QWidget()
+        root=QVBoxLayout(host); root.setContentsMargins(0,0,0,0); root.setSpacing(0)
+
+        # Header / Шапка
+        header=QFrame(); header.setObjectName("header"); header.setFixedHeight(76)
+        hh=QHBoxLayout(header); hh.setContentsMargins(18,8,18,8); hh.setSpacing(12)
+        logo=QLabel(); logo.setPixmap(make_hero_art(54,54)); logo.setFixedSize(54,54)
+        hh.addWidget(logo)
+        brandbox=QVBoxLayout(); brandbox.setSpacing(0)
+        brand=QLabel("GtaUmerla"); brand.setObjectName("brand"); brandbox.addWidget(brand)
+        subtitle=QLabel(f"NEON VISUAL STUDIO  ·  {APP_VERSION}  ·  ПУБЛИЧНАЯ БЕТА")
+        subtitle.setObjectName("muted"); brandbox.addWidget(subtitle)
+        hh.addLayout(brandbox); hh.addSpacing(18)
+        self.nav_targets={}
+        self.nav_buttons=[]
+        for title,key in [
+            ("OVERVIEW / ОБЗОР","preview"),
+            ("SHADERS / ШЕЙДЕРЫ","shaders"),
+            ("SMART HUD","hud"),
+            ("PERFORMANCE / GPU","performance"),
+            ("PROFILES / ПРОФИЛИ","profiles")
+        ]:
+            btn=QPushButton(title); btn.setObjectName("nav"); btn.setCursor(Qt.PointingHandCursor)
+            self.nav_buttons.append((btn,key)); hh.addWidget(btn)
+        hh.addStretch()
+        beta=QLabel("BETA 0.4.0"); beta.setStyleSheet("background:#293b2b;color:#d4ff86;border:1px solid #617b45;border-radius:9px;padding:7px 10px;font-weight:900")
+        hh.addWidget(beta)
+        root.addWidget(header)
+
+        # Main body / Основная область
+        body=QHBoxLayout(); body.setContentsMargins(14,14,14,12); body.setSpacing(14)
+        root.addLayout(body,1)
+
+        # Brand sidebar / Боковая панель
+        sidebar=QFrame(); sidebar.setObjectName("panel"); sidebar.setFixedWidth(254)
+        side=QVBoxLayout(sidebar); side.setContentsMargins(12,12,12,12); side.setSpacing(11)
+        art=QLabel(); art.setPixmap(make_hero_art(230,310)); art.setScaledContents(True); art.setFixedHeight(310)
+        art.setStyleSheet("border:1px solid #4d4965;border-radius:11px")
+        side.addWidget(art)
+        side.addWidget(QLabel("YOUR VICE CITY SETUP / ТВОЯ СТУДИЯ"))
+        gpu_card=QFrame(); gpu_card.setStyleSheet("background:#0c1522;border:1px solid #2b4055;border-radius:10px")
+        gc=QVBoxLayout(gpu_card); gc.setContentsMargins(10,10,10,10); gc.setSpacing(7)
+        gtitle=QLabel("GPU STATUS / ВИДЕОКАРТА"); gtitle.setObjectName("section"); gc.addWidget(gtitle)
+        self.gpu_label=QLabel(self.gpu_text()); self.gpu_label.setWordWrap(True); self.gpu_label.setObjectName("muted"); gc.addWidget(self.gpu_label)
+        self.cuda_status_label=QLabel("CUDA: checking / проверка…"); self.cuda_status_label.setWordWrap(True); self.cuda_status_label.setStyleSheet("color:#caff78;font-weight:700"); gc.addWidget(self.cuda_status_label)
+        self.hud_side_status=QLabel("OCR: bundled / встроен" if self.tesseract_path else "OCR: checking / проверка…")
+        self.hud_side_status.setObjectName("muted"); gc.addWidget(self.hud_side_status)
+        side.addWidget(gpu_card)
+        connect_title=QLabel("CAPTURE INPUT / ВХОД ЗАХВАТА"); connect_title.setObjectName("section"); side.addWidget(connect_title)
+        devrow=QHBoxLayout(); devrow.addWidget(QLabel("HDMI device / Устройство")); self.device=QSpinBox(); self.device.setRange(0,20); devrow.addWidget(self.device); side.addLayout(devrow)
+        connect=QPushButton("CONNECT HDMI / ПОДКЛЮЧИТЬ"); connect.setObjectName("primary"); connect.clicked.connect(self.connect_capture); side.addWidget(connect)
+        stop=QPushButton("DISCONNECT / ОТКЛЮЧИТЬ"); stop.clicked.connect(self.disconnect_capture); side.addWidget(stop)
+        self.status=QLabel("● DISCONNECTED / НЕ ПОДКЛЮЧЕНО"); self.status.setWordWrap(True); self.status.setObjectName("muted"); side.addWidget(self.status)
+        side.addStretch()
+        disclaimer=QLabel("PS5 capture preview · 1080p60 max input / предпросмотр захвата · вход до 1080p60")
+        disclaimer.setObjectName("muted"); disclaimer.setWordWrap(True); side.addWidget(disclaimer)
+        body.addWidget(side)
+
+        # Scrollable dashboard / Прокручиваемая панель
+        self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        content=QWidget(); page=QVBoxLayout(content); page.setContentsMargins(0,0,4,0); page.setSpacing(13)
+
+        # Preview + Smart HUD / Предпросмотр + HUD
+        top=QHBoxLayout(); top.setSpacing(13)
+        self.preview_card=self.panel(); pv=QVBoxLayout(self.preview_card); pv.setContentsMargins(13,12,13,13); pv.setSpacing(10)
+        pvhead=QHBoxLayout()
+        preview_title=QLabel("LIVE HDMI PREVIEW / ПРЕДПРОСМОТР HDMI"); preview_title.setObjectName("section"); pvhead.addWidget(preview_title)
+        live=QLabel("● LIVE  ·  1920 × 1080  ·  60 FPS"); live.setStyleSheet("color:#caff78;font-weight:800;background:#172b25;border:1px solid #3f6443;border-radius:8px;padding:6px 9px"); pvhead.addStretch(); pvhead.addWidget(live); pv.addLayout(pvhead)
+        self.preview=QLabel("GTAUMERLA  /  HDMI PREVIEW\n\nConnect your PS5 capture card / Подключите карту захвата PS5")
+        self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(680,370)
+        self.preview.setStyleSheet("background:#050912;border:1px solid #30445b;border-radius:11px;color:#8da0b5;font-size:15pt;font-weight:700")
+        self.hud_overlay=QLabel("SMART HUD / ИГРОВОЙ HUD · WAITING FOR SIGNAL / ОЖИДАНИЕ СИГНАЛА",self.preview)
+        self.hud_overlay.setGeometry(16,16,390,88); self.hud_overlay.setWordWrap(True)
+        self.hud_overlay.setStyleSheet("background:rgba(5,12,21,220);color:#d5ff83;border:1px solid #8aa95d;border-radius:9px;padding:9px;font-size:9pt;font-weight:700")
+        self.hud_overlay.raise_(); pv.addWidget(self.preview,1)
         actions=QHBoxLayout()
-        for label,mode in [("Original / Оригинал","Original"),("Processed / Обработка","Processed"),("A/B Split / Сравнение","A/B")]:
+        for label,mode in [("ORIGINAL / ОРИГИНАЛ","Original"),("ENHANCED / УЛУЧШЕНО","Processed"),("A/B COMPARE / СРАВНЕНИЕ","A/B")]:
             btn=QPushButton(label); btn.clicked.connect(lambda _,m=mode:self.set_mode(m)); actions.addWidget(btn)
-        full=QPushButton("Fullscreen / Полный экран · F11"); full.clicked.connect(self.open_fullscreen); actions.addWidget(full)
-        self.latency=QPushButton("Low Input Lag / Низкая задержка: OFF / ВЫКЛ"); self.latency.clicked.connect(self.toggle_latency); actions.addWidget(self.latency)
-        self.auto_optimize=QCheckBox("Auto Optimize / Автооптимизация"); self.auto_optimize.setChecked(True); self.auto_optimize.toggled.connect(self.push); actions.addWidget(self.auto_optimize)
-        self.hud_enabled=QCheckBox("Smart HUD / Игровой HUD"); self.hud_enabled.setChecked(True); self.hud_enabled.toggled.connect(self.toggle_hud); actions.addWidget(self.hud_enabled)
-        left.addLayout(actions)
-        hud_panel=self.panel(); hrow=QHBoxLayout(hud_panel)
-        hud_title=QLabel("SMART HUD / РАСПОЗНАВАНИЕ ТЕКСТА · OCR"); hud_title.setObjectName("section"); hrow.addWidget(hud_title)
-        self.ocr_lang=QComboBox(); self.ocr_lang.addItem("English / Английский","eng"); self.ocr_lang.addItem("Russian / Русский","rus"); self.ocr_lang.addItem("English + Russian / Английский + русский","eng+rus"); hrow.addWidget(self.ocr_lang)
-        choose_ocr=QPushButton("Select Tesseract / Выбрать Tesseract"); choose_ocr.clicked.connect(self.select_tesseract); hrow.addWidget(choose_ocr)
-        self.hud_status=QLabel("OCR optional / OCR необязателен · install Tesseract / установите Tesseract для чтения заданий"); self.hud_status.setObjectName("muted"); hrow.addWidget(self.hud_status,1)
-        left.addWidget(hud_panel)
-        prof=self.panel(); pl=QVBoxLayout(prof); title=QLabel("VISUAL PROFILES / ВИЗУАЛЬНЫЕ ПРОФИЛИ"); title.setObjectName("section"); pl.addWidget(title)
+        full=QPushButton("FULLSCREEN / ПОЛНЫЙ ЭКРАН  F11"); full.clicked.connect(self.open_fullscreen); actions.addWidget(full)
+        self.latency=QPushButton("LOW INPUT LAG / НИЖЕ ЗАДЕРЖКА: OFF"); self.latency.clicked.connect(self.toggle_latency); actions.addWidget(self.latency)
+        pv.addLayout(actions)
+        top.addWidget(self.preview_card,3)
+
+        # Smart HUD / Умный помощник
+        rightcol=QVBoxLayout(); rightcol.setSpacing(13)
+        self.hud_card=self.panel(); hc=QVBoxLayout(self.hud_card); hc.setContentsMargins(13,12,13,12); hc.setSpacing(9)
+        htitle=QLabel("SMART HUD / УМНЫЙ ПОМОЩНИК"); htitle.setObjectName("section"); hc.addWidget(htitle)
+        hdesc=QLabel("Reads visible mission text from the capture feed. It does not control the game.\nЧитает видимый текст заданий с карты захвата. Не управляет игрой.")
+        hdesc.setObjectName("muted"); hdesc.setWordWrap(True); hc.addWidget(hdesc)
+        self.hud_enabled=QCheckBox("Enable Smart HUD / Включить Smart HUD"); self.hud_enabled.setChecked(True); self.hud_enabled.toggled.connect(self.toggle_hud); hc.addWidget(self.hud_enabled)
+        hrow=QHBoxLayout(); hrow.addWidget(QLabel("OCR language / Язык"))
+        self.ocr_lang=QComboBox(); self.ocr_lang.addItem("English / Английский","eng"); self.ocr_lang.addItem("Русский / Russian","rus"); self.ocr_lang.addItem("EN + RU / Английский + русский","eng+rus"); hrow.addWidget(self.ocr_lang,1); hc.addLayout(hrow)
+        self.hud_text_label=QLabel("Waiting for readable on-screen text / Ожидание распознаваемого текста")
+        self.hud_text_label.setWordWrap(True); self.hud_text_label.setMinimumHeight(92)
+        self.hud_text_label.setStyleSheet("background:#0a1420;border:1px solid #2b4055;border-radius:9px;padding:10px;color:#e3edfa")
+        hc.addWidget(self.hud_text_label)
+        self.hud_status=QLabel("Tesseract OCR bundled / Tesseract OCR уже встроен" if self.tesseract_path else "OCR runtime not found / OCR не найден")
+        self.hud_status.setObjectName("muted"); self.hud_status.setWordWrap(True); hc.addWidget(self.hud_status)
+        choose_ocr=QPushButton("MANUAL OCR PATH / ВЫБРАТЬ OCR ВРУЧНУЮ"); choose_ocr.clicked.connect(self.select_tesseract); hc.addWidget(choose_ocr)
+        rightcol.addWidget(self.hud_card,2)
+
+        # GPU engine / Движок GPU
+        self.gpu_card=self.panel(); ge=QVBoxLayout(self.gpu_card); ge.setContentsMargins(13,12,13,12); ge.setSpacing(8)
+        gtitle=QLabel("NVIDIA PERFORMANCE ENGINE / ДВИЖОК GPU"); gtitle.setObjectName("section"); ge.addWidget(gtitle)
+        self.auto_optimize=QCheckBox("AUTO QUALITY / АДАПТИВНОЕ КАЧЕСТВО"); self.auto_optimize.setChecked(True); self.auto_optimize.toggled.connect(self.push); ge.addWidget(self.auto_optimize)
+        ge.addWidget(QLabel("CUDA is optional; CPU fallback protects stability.\nCUDA опциональна; CPU fallback сохраняет стабильность."))
+        grow=QHBoxLayout()
+        auto=QPushButton("AUTO TUNE / АВТОНАСТРОЙКА"); auto.clicked.connect(self.auto_tune); grow.addWidget(auto)
+        cuda_button=QPushButton("SET UP CUDA / НАСТРОИТЬ CUDA"); cuda_button.clicked.connect(self.setup_cuda); grow.addWidget(cuda_button)
+        ge.addLayout(grow)
+        rightcol.addWidget(self.gpu_card,1)
+        top.addLayout(rightcol,2)
+        page.addLayout(top)
+
+        # Shader Lab / Лаборатория шейдеров
+        self.shader_card=self.panel(); sh=QVBoxLayout(self.shader_card); sh.setContentsMargins(13,12,13,13); sh.setSpacing(10)
+        shhead=QHBoxLayout(); st=QLabel("SHADER LAB / ЛАБОРАТОРИЯ ШЕЙДЕРОВ"); st.setObjectName("section"); shhead.addWidget(st); shhead.addStretch()
+        self.shader=QComboBox(); self.shader.addItems(list(SHADER_PRESETS)+["Custom / Пользовательский"]); self.shader.setMinimumWidth(250); shhead.addWidget(self.shader)
+        self.lut=QComboBox(); self.lut.addItems(["Natural","Vice City","Cinematic","Night Drive"]); self.lut.currentTextChanged.connect(self.push); self.lut.currentTextChanged.connect(self.mark_shader_custom); self.lut.setMaximumWidth(170); shhead.addWidget(self.lut)
+        sh.addLayout(shhead)
+        presetrow=QGridLayout(); presetrow.setSpacing(8)
+        preset_names=list(SHADER_PRESETS)
+        preset_labels=["CLEAN HDR LITE\nЧИСТЫЙ HDR","CINEMATIC LITE\nКИНО","NEON NIGHT\nНЕОН","VICE CITY\nВАЙС-СИТИ","SOFT BLOOM\nМЯГКОЕ СВЕЧЕНИЕ","SHARP CLARITY\nЧЁТКОСТЬ","PERFORMANCE\nFPS"]
+        for i,name in enumerate(preset_names):
+            btn=QPushButton(preset_labels[i] if i<len(preset_labels) else name); btn.setObjectName("preset"); btn.setMinimumHeight(62)
+            btn.clicked.connect(lambda _,n=name:self.apply_shader(n))
+            presetrow.addWidget(btn,i//4,i%4)
+        sh.addLayout(presetrow)
+        shnote=QLabel("Lightweight screen-space effects · no game files changed · presets are designed to limit GPU load.\nЛёгкие экранные эффекты · файлы игры не меняются · пресеты ограничивают нагрузку на GPU.")
+        shnote.setObjectName("muted"); shnote.setWordWrap(True); sh.addWidget(shnote)
+        page.addWidget(self.shader_card)
+
+        # Performance dashboard / Мониторинг
+        self.performance_card=self.panel(); perf=QVBoxLayout(self.performance_card); perf.setContentsMargins(13,12,13,13); perf.setSpacing(9)
+        pt=QLabel("LIVE PERFORMANCE / МОНИТОРИНГ В РЕАЛЬНОМ ВРЕМЕНИ"); pt.setObjectName("section"); perf.addWidget(pt)
+        grid=QGridLayout(); grid.setHorizontalSpacing(12); grid.setVerticalSpacing(8); self.metric_labels={}
+        metric_items=[
+            ("fps","CAPTURE FPS / FPS ЗАХВАТА"),("frame_ms","AVG FRAME / СРЕДНЕЕ ВРЕМЯ"),("p95","P95 FRAME / 95-Й ПЕРЦЕНТИЛЬ"),("backend","PROCESSING / ОБРАБОТКА"),
+            ("gpu","GPU LOAD / ЗАГРУЗКА"),("temp","GPU TEMP / ТЕМПЕРАТУРА"),("vram","VRAM / ВИДЕОПАМЯТЬ"),("cuda","CUDA USE / CUDA"),
+            ("quality","AUTO QUALITY / АВТОКАЧЕСТВО"),("cpu","CPU / ПРОЦЕССОР"),("ram","APP RAM / ПАМЯТЬ"),("over","OVER-BUDGET / ПРЕВЫШЕНИЕ")
+        ]
+        for i,(key,label) in enumerate(metric_items):
+            cell=QFrame(); cell.setStyleSheet("background:#0b1522;border:1px solid #263a50;border-radius:9px")
+            cl=QVBoxLayout(cell); cl.setContentsMargins(10,8,10,8); cl.setSpacing(3)
+            name=QLabel(label); name.setObjectName("muted"); cl.addWidget(name)
+            val=QLabel("--"); val.setObjectName("metricValue"); val.setWordWrap(True); cl.addWidget(val)
+            grid.addWidget(cell,i//4,i%4); self.metric_labels[key]=val
+        perf.addLayout(grid); page.addWidget(self.performance_card)
+
+        # Image controls / Настройки изображения
+        self.controls_card=self.panel(); ctrl=QVBoxLayout(self.controls_card); ctrl.setContentsMargins(13,12,13,13); ctrl.setSpacing(8)
+        ct=QLabel("IMAGE TUNING / НАСТРОЙКА ИЗОБРАЖЕНИЯ"); ct.setObjectName("section"); ctrl.addWidget(ct)
+        self.rows={}
+        slider_grid=QGridLayout(); slider_grid.setHorizontalSpacing(20); slider_grid.setVerticalSpacing(7)
+        visible_keys={"grade","contrast","saturation","sharpen"}
+        for key,label,lo,hi,default in [("grade","COLOR GRADE / ЦВЕТОКОРРЕКЦИЯ",0,100,35)]+[(k,l,lo,hi,PROFILES["Natural"].get(k,0)) for k,l,lo,hi in SLIDERS]:
+            row=SliderRow(key,label,lo,hi,default); self.rows[key]=row; row.changed.connect(self.push); row.changed.connect(self.mark_shader_custom)
+            if key in visible_keys:
+                idx=list(sorted(visible_keys)).index(key)
+                slider_grid.addWidget(row,idx//2,idx%2)
+        ctrl.addLayout(slider_grid)
+        self.advanced_panel=QWidget(); advanced=QGridLayout(self.advanced_panel); advanced.setContentsMargins(0,0,0,0); advanced.setHorizontalSpacing(20)
+        advanced_keys=[k for k,_,_,_ in SLIDERS if k not in visible_keys]
+        for i,key in enumerate(advanced_keys):
+            advanced.addWidget(self.rows[key],i//2,i%2)
+        self.advanced_panel.setVisible(False); ctrl.addWidget(self.advanced_panel)
+        self.advanced_toggle=QPushButton("ADVANCED EFFECTS + / ДОПОЛНИТЕЛЬНЫЕ ЭФФЕКТЫ +")
+        self.advanced_toggle.setCheckable(True)
+        self.advanced_toggle.toggled.connect(lambda v:(self.advanced_panel.setVisible(v),self.advanced_toggle.setText("ADVANCED EFFECTS − / ДОПОЛНИТЕЛЬНЫЕ ЭФФЕКТЫ −" if v else "ADVANCED EFFECTS + / ДОПОЛНИТЕЛЬНЫЕ ЭФФЕКТЫ +")))
+        ctrl.addWidget(self.advanced_toggle)
+        page.addWidget(self.controls_card)
+
+        # Profiles and Lossless Scaling / Профили и Lossless Scaling
+        self.profiles_card=self.panel(); prof=QVBoxLayout(self.profiles_card); prof.setContentsMargins(13,12,13,13); prof.setSpacing(8)
+        proft=QLabel("PROFILES / ПОЛЬЗОВАТЕЛЬСКИЕ ПРОФИЛИ"); proft.setObjectName("section"); prof.addWidget(proft)
         prow=QHBoxLayout(); self.profile=QComboBox(); self.profile.addItems(list(PROFILES)+list(self.custom)); self.profile.currentTextChanged.connect(self.apply_profile); prow.addWidget(self.profile,1)
-        save=QPushButton("Save preset / Сохранить пресет"); save.clicked.connect(self.save_preset); prow.addWidget(save)
-        exp=QPushButton("Export / Экспорт"); exp.clicked.connect(self.export_preset); prow.addWidget(exp)
-        imp=QPushButton("Import / Импорт"); imp.clicked.connect(self.import_preset); prow.addWidget(imp); pl.addLayout(prow); left.addWidget(prof)
-        right=self.panel(); body.addWidget(right,2); rl=QVBoxLayout(right)
-        title=QLabel("SHADER LAB / НАСТРОЙКА ЭФФЕКТОВ"); title.setObjectName("section"); rl.addWidget(title)
-        self.shader=QComboBox(); self.shader.addItems(list(SHADER_PRESETS)+["Custom / Пользовательский"]); rl.addWidget(self.shader)
-        self.lut=QComboBox(); self.lut.addItems(["Natural","Vice City","Cinematic","Night Drive"]); self.lut.currentTextChanged.connect(self.push); self.lut.currentTextChanged.connect(self.mark_shader_custom); rl.addWidget(self.lut)
-        auto=QPushButton("NVIDIA Auto Tune / Автонастройка NVIDIA · BETA / БЕТА"); auto.clicked.connect(self.auto_tune); rl.addWidget(auto)
-        cuda_button=QPushButton("CUDA Setup / Настроить CUDA"); cuda_button.clicked.connect(self.setup_cuda); rl.addWidget(cuda_button)
-        scroll=QScrollArea(); scroll.setWidgetResizable(True); content=QWidget(); sl=QVBoxLayout(content)
-        self.rows["grade"]=SliderRow("grade","Color grade / Цветокоррекция",0,100,35); sl.addWidget(self.rows["grade"]); self.rows["grade"].changed.connect(self.push)
-        for key,label,lo,hi in SLIDERS:
-            row=SliderRow(key,label,lo,hi,PROFILES["Natural"].get(key,0)); self.rows[key]=row; sl.addWidget(row); row.changed.connect(self.push)
-        sl.addStretch(); scroll.setWidget(content); rl.addWidget(scroll,1)
-        self.shader.currentTextChanged.connect(self.apply_shader)
-        for row in self.rows.values(): row.changed.connect(self.mark_shader_custom)
-        perf=self.panel(); pv=QVBoxLayout(perf); pt=QLabel("LIVE PERFORMANCE / ПРОИЗВОДИТЕЛЬНОСТЬ · APP METRICS / МЕТРИКИ"); pt.setObjectName("section"); pv.addWidget(pt)
-        grid=QGridLayout(); self.metric_labels={}
-        for i,(key,label) in enumerate([
-            ("fps","Capture FPS / FPS захвата"),("frame_ms","Avg frame / Среднее время кадра"),("p95","P95 frame / 95-й перцентиль"),("backend","Backend / Режим обработки"),
-            ("gpu","GPU load / Нагрузка GPU"),("temp","GPU temp / Температура GPU"),("vram","VRAM / Видеопамять"),("cuda","CUDA use / Использование CUDA"),
-            ("quality","Auto quality / Автокачество"),("cpu","CPU / Процессор"),("ram","App RAM / Память приложения"),("over","Over-budget / Превышение времени")
-        ]):
-            grid.addWidget(QLabel(label),i//4*2,i%4)
-            val=QLabel("--")
-            val.setStyleSheet("color:#c7ff72;font-weight:700;font-size:11pt")
-            grid.addWidget(val,i//4*2+1,i%4)
-            self.metric_labels[key]=val
-        pv.addLayout(grid); root.addWidget(perf)
-        ls=self.panel(); ll=QHBoxLayout(ls); ll.addWidget(QLabel("LOSSLESS SCALING / УПРАВЛЕНИЕ · BETA / БЕТА"))
-        self.ls_fg=QComboBox(); self.ls_fg.addItems(["Off / Выкл.","LSFG 2×","LSFG 3×","LSFG 4×"]); ll.addWidget(self.ls_fg)
+        save=QPushButton("SAVE PRESET / СОХРАНИТЬ"); save.clicked.connect(self.save_preset); prow.addWidget(save)
+        exp=QPushButton("EXPORT / ЭКСПОРТ"); exp.clicked.connect(self.export_preset); prow.addWidget(exp)
+        imp=QPushButton("IMPORT / ИМПОРТ"); imp.clicked.connect(self.import_preset); prow.addWidget(imp); prof.addLayout(prow)
+        page.addWidget(self.profiles_card)
+
+        self.ls_card=self.panel(); ls=QVBoxLayout(self.ls_card); ls.setContentsMargins(13,12,13,13); ls.setSpacing(8)
+        lst=QLabel("LOSSLESS SCALING / УПРАВЛЕНИЕ LS · BETA / БЕТА"); lst.setObjectName("section"); ls.addWidget(lst)
+        ll=QHBoxLayout(); self.ls_fg=QComboBox(); self.ls_fg.addItems(["Off / Выкл.","LSFG 2×","LSFG 3×","LSFG 4×"]); ll.addWidget(self.ls_fg)
         self.ls_scale=QComboBox(); self.ls_scale.addItems(["Off / Выкл.","LS1","FSR","NIS"]); ll.addWidget(self.ls_scale)
-        pick=QPushButton("Select LS .exe / Выбрать LS .exe"); pick.clicked.connect(self.pick_ls); ll.addWidget(pick)
-        launch=QPushButton("Launch LS / Запустить LS"); launch.clicked.connect(self.launch_ls); ll.addWidget(launch)
-        apply=QPushButton("Save LS profile / Сохранить профиль LS"); apply.clicked.connect(self.save_ls); ll.addWidget(apply); root.addWidget(ls)
-        foot=QHBoxLayout(); foot.addWidget(QLabel("PUBLIC BETA / ПУБЛИЧНАЯ БЕТА · Shaders work on any GPU / Шейдеры работают на любых GPU · NVIDIA CUDA optional / CUDA опциональна")); foot.addStretch()
-        bench=QPushButton("Export anonymous stats / Экспорт обезличенной статистики"); bench.clicked.connect(self.export_benchmark); foot.addWidget(bench)
-        support=QPushButton("Bug report / Сообщить об ошибке · GPU support / Поддержка видеокарт"); support.clicked.connect(lambda:__import__("webbrowser").open(TELEGRAM)); foot.addWidget(support)
-        root.addLayout(foot)
-        note=QLabel("Lightweight shader presets use downsampled bloom and CPU fallback on any GPU; CUDA is optional for NVIDIA only / Лёгкие шейдеры используют уменьшенный Bloom и CPU fallback на любых GPU; CUDA опциональна и доступна только для NVIDIA. App FPS is processing rate, not PS5 or LSFG FPS / FPS приложения — скорость обработки, а не FPS PS5 или LSFG. For lowest latency, connect capture-card HDMI passthrough directly to your TV / Для минимальной задержки подключите HDMI passthrough карты захвата напрямую к телевизору."); note.setObjectName("muted"); note.setWordWrap(True); root.addWidget(note)
-        host=QWidget(); host.setLayout(root); self.setCentralWidget(host)
+        pick=QPushButton("SELECT LS EXE / ВЫБРАТЬ LS EXE"); pick.clicked.connect(self.pick_ls); ll.addWidget(pick)
+        launch=QPushButton("LAUNCH LS / ЗАПУСТИТЬ LS"); launch.clicked.connect(self.launch_ls); ll.addWidget(launch)
+        apply=QPushButton("SAVE LS PROFILE / СОХРАНИТЬ ПРОФИЛЬ"); apply.clicked.connect(self.save_ls); ll.addWidget(apply)
+        ls.addLayout(ll)
+        lsnote=QLabel("GtaUmerla stores your preferred LS profile; LSFG is still processed by the Lossless Scaling app.\nGtaUmerla сохраняет предпочтения LS; генерация кадров LSFG выполняется самим приложением Lossless Scaling.")
+        lsnote.setObjectName("muted"); lsnote.setWordWrap(True); ls.addWidget(lsnote)
+        page.addWidget(self.ls_card)
+
+        # Footer / Подвал
+        footer=QHBoxLayout()
+        beta_note=QLabel("PUBLIC BETA / ПУБЛИЧНАЯ БЕТА · NVIDIA CUDA optional / CUDA опциональна · CPU fallback on all GPUs / CPU fallback на любых GPU")
+        beta_note.setObjectName("muted"); footer.addWidget(beta_note,1)
+        bench=QPushButton("EXPORT BENCHMARK / ЭКСПОРТ СТАТИСТИКИ"); bench.clicked.connect(self.export_benchmark); footer.addWidget(bench)
+        support=QPushButton("REPORT BUG / СООБЩИТЬ ОБ ОШИБКЕ"); support.clicked.connect(lambda:__import__("webbrowser").open(TELEGRAM)); footer.addWidget(support)
+        page.addLayout(footer)
+        note=QLabel("Screen-space effects cannot create real game geometry, dynamic lights or depth-aware shadows. App FPS is processing rate, not PS5 or LSFG FPS. For minimum input lag, connect HDMI passthrough directly to your TV.\nЭкранные эффекты не создают настоящую геометрию, динамическое освещение или тени с учётом глубины. FPS приложения — скорость обработки, а не FPS PS5 или LSFG. Для минимальной задержки подключите HDMI passthrough напрямую к телевизору.")
+        note.setObjectName("muted"); note.setWordWrap(True); page.addWidget(note)
+        page.addStretch()
+        self.scroll.setWidget(content); body.addWidget(self.scroll,1)
+
+        self.nav_targets={
+            "preview":self.preview_card,"shaders":self.shader_card,"hud":self.hud_card,
+            "performance":self.performance_card,"profiles":self.profiles_card
+        }
+        for btn,key in self.nav_buttons:
+            btn.clicked.connect(lambda _,k=key:self.scroll.ensureWidgetVisible(self.nav_targets[k],10,12))
+        self.setCentralWidget(host)
+
     def gpu_text(self):
         if not self.gpu:return "NVIDIA CUDA optional · CPU shaders available / CUDA опциональна · CPU-шейдеры доступны"
         return f"{self.gpu['name']} · {self.gpu['vram_mb']/1024:.1f} GB · {gpu_tier(self.gpu).upper()}"
