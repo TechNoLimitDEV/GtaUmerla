@@ -1,32 +1,34 @@
-# GtaUmerla 0.1.0 BETA — NVIDIA Public Beta
+# GtaUmerla 0.1.0 BETA
 
-**RU:** Коммерческий beta-проект для захвата HDMI-видео с PS5, экранной постобработки и мониторинга NVIDIA GPU.
-**EN:** A commercial beta project for PS5 HDMI capture, screen-space post-processing and NVIDIA GPU monitoring.
+**RU:** NVIDIA-only beta companion для PS5 HDMI capture: экранные эффекты, цветокоррекция, профили, fullscreen preview и мониторинг ПК.  
+**EN:** NVIDIA-focused beta companion for PS5 HDMI capture with screen-space effects, color grading, profiles, fullscreen preview and PC monitoring.
 
-> **PUBLIC BETA / ПУБЛИЧНАЯ БЕТА.** NVIDIA only in this beta; AMD is not supported yet. Send GPU compatibility requests, bug reports and suggestions to [Telegram support](https://t.me/Sokratsq).
+> **PUBLIC BETA / ПУБЛИЧНАЯ БЕТА.** NVIDIA only. AMD is not supported yet. GPU compatibility requests, bug reports and suggestions: [Telegram Sokratsq](https://t.me/Sokratsq).
 
-- [Русская документация](README_RU.md) · [English documentation](README_EN.md)
-- [Графический roadmap](docs/GRAPHICS_ROADMAP.md)
-
-## End-user build / Готовый EXE
-Download `GtaUmerla.exe` from GitHub Releases. Python is not required. The capture-card driver and Lossless Scaling are separate prerequisites. The Windows EXE is produced by GitHub Actions; it is not included in this source ZIP.
+## Download / Скачать
+Open **Actions → Build Windows EXE → latest successful run → Artifacts → GtaUmerla-Windows-x64**. For tagged releases, download `GtaUmerla.exe` from **Releases**. Python is not required for the EXE. Capture-card drivers and Lossless Scaling are separate prerequisites.
 
 ## Features
-- NVIDIA GPU discovery via NVML / `nvidia-smi`, adapter selection and VRAM-tier quality recommendations.
-- Vice City, Natural, Cinematic, Night Drive and Performance profiles.
-- Bloom, headlight glow, lamp halos, shadow lift, local contrast, sharpening, fog, wet-road glow approximation, grain, vignette, chromatic aberration, denoise and experimental temporal stability.
-- Original / Processed / A-B preview, borderless fullscreen preview, low-latency processing toggle.
-- Import/export community presets and opt-in local benchmark JSON export. No automatic benchmark upload.
+- HDMI capture preview (requests 1920×1080 @ 60 FPS).
+- Vice City, Natural, Cinematic, Night Drive and Performance presets.
+- Bloom, glow, shadow lift, sharpening, fog, film grain and vignette.
+- Original / Processed / A-B comparison.
+- Fullscreen capture preview (F11 / Escape).
+- NVIDIA detection via `nvidia-smi`, VRAM-tier recommendations and telemetry.
+- Low Input Lag mode, local preset save/import/export and opt-in local benchmark export.
 - Lossless Scaling launcher and saved handoff profile.
 
-## Important beta limitations
-The current OpenCV effects pipeline is CPU-based; NVIDIA detection and adaptive presets do not mean every effect is CUDA-accelerated. GPU-specific performance must be benchmarked on real hardware. The fullscreen view is a fullscreen capture preview, not HDMI passthrough. A capture card with HDMI passthrough is the preferred way to play on a TV with minimal added latency. The low-latency toggle reduces GtaUmerla-side work; it cannot remove capture-card, display, controller or LSFG latency.
+## Important limitations
+This beta uses CPU-based OpenCV image processing; NVIDIA detection does not mean CUDA acceleration. It is designed to run with NVIDIA adapters visible to the installed driver, but performance varies by GPU, capture card and input mode. The app's FPS is its capture/processing rate, not PS5 game FPS or LSFG output FPS.
 
-Lossless Scaling currently has no verified supported external settings API integrated in this build. GtaUmerla saves the desired LS profile and can launch Lossless Scaling, but does not silently change its internal settings or activate LSFG by itself. Lossless Scaling supports windowed/borderless game windows and offers its own game profiles; see the [official Steam page](https://store.steampowered.com/app/993090/Lossless_Scaling/).
+The fullscreen window is a fullscreen preview of the captured HDMI feed, not direct HDMI passthrough. For playing with the lowest added latency, connect the capture card's HDMI OUT/pass-through to your TV/monitor and use GtaUmerla as a side preview. The Low Input Lag switch reduces optional effects; it cannot eliminate capture-card, display, controller or LSFG latency.
 
-The FPS metric is GtaUmerla's capture/processing loop rate, not PS5 internal game FPS or LSFG-generated output FPS. Screen-space effects cannot create true game geometry, depth-aware shadows or physically correct reflections.
+Lossless Scaling integration in this beta is limited to launching the app and saving a desired profile locally. GtaUmerla does not control undocumented LS settings or activate LSFG automatically. Apply LSFG settings inside Lossless Scaling.
+
+Screen-space effects cannot add true in-game geometry, depth-aware shadows or physically correct reflections.
 
 ## Build from source
+Windows 11, Python 3.11 x64:
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -34,10 +36,7 @@ pip install -r requirements.txt
 python main.py
 ```
 
-## Windows build
-GitHub Actions builds a standalone one-file EXE on pushes. Push a tag such as `v0.1.0-beta` to create a GitHub Release with the EXE attached.
-
 ## Support
-[Telegram: Sokratsq](https://t.me/Sokratsq) — send GPU compatibility feedback, bug reports and suggestions.
+[Telegram: Sokratsq](https://t.me/Sokratsq). Send GPU model, driver version, capture-card model and a short description when reporting issues.
 
 License: MIT.

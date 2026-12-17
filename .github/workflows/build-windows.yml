@@ -1,0 +1,42 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+      - name: Build standalone EXE
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name GtaUmerla --collect-all PySide6 --collect-all shiboken6 --collect-all cv2 main.py
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GtaUmerla-Windows-x64
+          path: dist/GtaUmerla.exe
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish tagged release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/GtaUmerla.exe
