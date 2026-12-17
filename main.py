@@ -52,6 +52,14 @@ def write_json(path, value):
 
 def detect_nvidia():
     exe = shutil.which("nvidia-smi")
+    if not exe:
+        for candidate in (
+            r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+            r"C:\Windows\System32\nvidia-smi.exe"
+        ):
+            if Path(candidate).exists():
+                exe = candidate
+                break
     if not exe: return []
     try:
         out = subprocess.run([exe, "--query-gpu=name,memory.total,memory.used,driver_version,utilization.gpu,temperature.gpu",
@@ -612,8 +620,8 @@ class MainWindow(QMainWindow):
             self.metric_labels[key]=val
         pv.addLayout(grid); root.addWidget(perf)
         ls=self.panel(); ll=QHBoxLayout(ls); ll.addWidget(QLabel("LOSSLESS SCALING / УПРАВЛЕНИЕ · BETA / БЕТА"))
-        self.ls_fg=QComboBox(); self.ls_fg.addItems(["Off","LSFG 2×","LSFG 3×","LSFG 4×"]); ll.addWidget(self.ls_fg)
-        self.ls_scale=QComboBox(); self.ls_scale.addItems(["Off","LS1","FSR","NIS"]); ll.addWidget(self.ls_scale)
+        self.ls_fg=QComboBox(); self.ls_fg.addItems(["Off / Выкл.","LSFG 2×","LSFG 3×","LSFG 4×"]); ll.addWidget(self.ls_fg)
+        self.ls_scale=QComboBox(); self.ls_scale.addItems(["Off / Выкл.","LS1","FSR","NIS"]); ll.addWidget(self.ls_scale)
         pick=QPushButton("Select LS .exe / Выбрать LS .exe"); pick.clicked.connect(self.pick_ls); ll.addWidget(pick)
         launch=QPushButton("Launch LS / Запустить LS"); launch.clicked.connect(self.launch_ls); ll.addWidget(launch)
         apply=QPushButton("Save LS profile / Сохранить профиль LS"); apply.clicked.connect(self.save_ls); ll.addWidget(apply); root.addWidget(ls)
@@ -649,7 +657,7 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning():
             self.worker.configure(self.options(),self.mode,self.low_latency,self.auto_optimize.isChecked())
     def select_tesseract(self):
-        path,_=QFileDialog.getOpenFileName(self,"Select Tesseract OCR executable / Выберите исполняемый файл Tesseract OCR","","Tesseract executable / Исполняемый файл Tesseract (tesseract.exe)")
+        path,_=QFileDialog.getOpenFileName(self,"Select Tesseract OCR executable / Выберите исполняемый файл Tesseract OCR","","Tesseract executable / Исполняемый файл Tesseract (*.exe)")
         if path:
             self.tesseract_path=path
             settings=read_json(SETTINGS_FILE,{})
@@ -774,7 +782,7 @@ class MainWindow(QMainWindow):
         except Exception as e:QMessageBox.warning(self,"Launch failed / Не удалось запустить",str(e))
     def save_ls(self):
         write_json(LS_PROFILE_FILE,{"beta":True,"frame_generation":self.ls_fg.currentText(),"scaling":self.ls_scale.currentText(),
-            "note":"Saved handoff profile only. This beta does not control undocumented Lossless Scaling settings."})
+            "note":"Saved handoff profile only / Сохранён только профиль-подсказка. This beta does not control undocumented Lossless Scaling settings / Эта бета не управляет скрытыми настройками Lossless Scaling."})
         QMessageBox.information(self,"Lossless Scaling","Profile saved in GtaUmerla / Профиль сохранён. Configure/apply LSFG inside Lossless Scaling / Настройте и примените LSFG внутри Lossless Scaling; внешнее управление пока не интегрировано.")
     def export_benchmark(self):
         path,_=QFileDialog.getSaveFileName(self,"Export local anonymous benchmark / Экспорт локального обезличенного теста","GtaUmerla_Benchmark.json","JSON (*.json)")
