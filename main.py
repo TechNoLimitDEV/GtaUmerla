@@ -5,6 +5,7 @@ from collections import deque
 
 import cv2
 import usb_capture
+import gpu_probe
 from studio_engine import MODEL, ModelDownload, RussianTranslator, scan_hud, restore, detail_table
 import numpy as np
 import psutil
@@ -28,10 +29,12 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPush
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
-APP_VERSION = "0.5.1 BETA"
+APP_VERSION = "0.5.2 BETA"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GtaUmerla"
 APP_DIR.mkdir(parents=True, exist_ok=True)
-CUDA_RUNTIME_DIR = APP_DIR / "cuda_runtime"
+CUDA_RUNTIME_DIR = APP_DIR / "cuda_runtime_v14"
+CUDA_ERROR = ""
+CUDA_VALIDATED = False
 CUDA_STATE_FILE = APP_DIR / "cuda_setup.json"
 _CUDA_DLL_HANDLES = []
 PRESETS_FILE = APP_DIR / "presets.json"
@@ -205,30 +208,8 @@ def make_hero_art(width=320, height=420):
 
 
 def detect_nvidia():
-    exe = shutil.which("nvidia-smi")
-    if not exe:
-        for candidate in (
-            r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
-            r"C:\Windows\System32\nvidia-smi.exe"
-        ):
-            if Path(candidate).exists():
-                exe = candidate
-                break
-    if not exe: return []
-    try:
-        out = subprocess.run([exe, "--query-gpu=name,memory.total,memory.used,driver_version,utilization.gpu,temperature.gpu",
-            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=1, check=True,
-            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)).stdout
-        result = []
-        for line in out.splitlines():
-            parts = [x.strip() for x in line.split(",")]
-            if len(parts) >= 6:
-                try:
-                    result.append({"name":parts[0],"vram_mb":int(float(parts[1])),"used_mb":int(float(parts[2])),
-                        "driver":parts[3],"gpu":int(float(parts[4])),"temp":int(float(parts[5]))})
-                except ValueError: pass
-        return result
-    except Exception: return []
+    return gpu_probe.detect()
+
 
 def gpu_tier(gpu):
     v = int((gpu or {}).get("vram_mb", 0))
@@ -238,6 +219,8 @@ def gpu_tier(gpu):
 
 def cuda_driver_supported(gpu):
     """CUDA 12.x on Windows requires a sufficiently recent NVIDIA driver."""
+    if (gpu or {}).get("api",0) >= 12000:
+        return True
     version = str((gpu or {}).get("driver", ""))
     match = re.match(r"^\s*(\d+)\.(\d+)", version)
     return bool(match and (int(match.group(1)), int(match.group(2))) >= (528, 33))
@@ -245,33 +228,37 @@ def cuda_driver_supported(gpu):
 
 def load_cuda_runtime():
     """Load optional per-user CUDA components installed beside the app."""
-    global cp, cp_gaussian_filter
-    if cp is not None:
+    global cp, cp_gaussian_filter, CUDA_ERROR, CUDA_VALIDATED
+    if CUDA_VALIDATED and cp is not None:
         return True
-    if not CUDA_RUNTIME_DIR.exists():
+    if cp is None and not CUDA_RUNTIME_DIR.is_dir():
         return False
-    runtime_path = str(CUDA_RUNTIME_DIR)
+    runtime_path=str(CUDA_RUNTIME_DIR)
     if runtime_path not in sys.path:
-        sys.path.insert(0, runtime_path)
-    if os.name == "nt" and hasattr(os, "add_dll_directory"):
+        sys.path.append(runtime_path)
+    if os.name=="nt" and not _CUDA_DLL_HANDLES:
         for directory in CUDA_RUNTIME_DIR.rglob("bin"):
-            try:
-                if any(directory.glob("*.dll")):
+            if any(directory.glob("*.dll")):
+                try:
                     _CUDA_DLL_HANDLES.append(os.add_dll_directory(str(directory)))
-            except OSError:
-                continue
+                except OSError:
+                    pass
     try:
         importlib.invalidate_caches()
-        cupy_module = importlib.import_module("cupy")
-        gaussian = importlib.import_module("cupyx.scipy.ndimage").gaussian_filter
-        if cupy_module.cuda.runtime.getDeviceCount() < 1:
-            return False
-        cp = cupy_module
-        cp_gaussian_filter = gaussian
+        cupy_module=importlib.import_module("cupy")
+        gaussian=importlib.import_module("cupyx.scipy.ndimage").gaussian_filter
+        if cupy_module.cuda.runtime.getDeviceCount()<1:
+            raise RuntimeError("CUDA returned zero devices")
+        sample=cupy_module.ones((8,8),dtype=cupy_module.float32)
+        if not np.allclose(cupy_module.asnumpy(gaussian(sample,sigma=1)),1):
+            raise RuntimeError("GPU filter check failed")
+        cp,cp_gaussian_filter=cupy_module,gaussian
+        CUDA_VALIDATED=True
+        CUDA_ERROR=""
         return True
-    except Exception:
-        cp = None
-        cp_gaussian_filter = None
+    except Exception as exc:
+        cp=cp_gaussian_filter=None
+        CUDA_ERROR=f"{type(exc).__name__} · {exc}"[:360]
         return False
 
 
@@ -281,8 +268,6 @@ def install_cuda_runtime():
         return False, "Automatic CUDA setup is currently available in the Windows release only."
     if not getattr(sys, "frozen", False):
         return False, "Run the official Windows EXE for automatic setup, or install requirements-gpu.txt in a source environment."
-    if not detect_nvidia():
-        return False, "No NVIDIA GPU/driver was detected. The CPU shader backend remains available."
     try:
         from pip._internal.cli.main import main as pip_main
     except Exception as exc:
@@ -292,7 +277,7 @@ def install_cuda_runtime():
     args = [
         "install", "--disable-pip-version-check", "--no-warn-script-location",
         "--only-binary=:all:", "--upgrade", "--timeout", "20", "--retries", "2",
-        "--target", str(CUDA_RUNTIME_DIR), "cupy-cuda12x[ctk]>=13.3,<14"
+        "--target", str(CUDA_RUNTIME_DIR), "cupy-cuda12x[ctk]==14.3.0"
     ]
     try:
         with log_path.open("w", encoding="utf-8") as log:
@@ -303,7 +288,7 @@ def install_cuda_runtime():
             return False, "CUDA components could not be installed. CPU shaders are still available.\n\n" + details
         if not load_cuda_runtime():
             details = log_path.read_text(encoding="utf-8", errors="replace")[-1600:]
-            return False, "CUDA components were downloaded, but the runtime could not initialize. Check the NVIDIA driver.\n\n" + details
+            return False, "CUDA runtime test failed / Ошибка проверки CUDA\n" + CUDA_ERROR + "\n\n" + details
         write_json(CUDA_STATE_FILE, {"status":"ready","package":"cupy-cuda12x[ctk]","cuda_family":"12.x"})
         return True, "CUDA 12 runtime is ready. It was installed only in your GtaUmerla user folder."
     except Exception as exc:
@@ -317,14 +302,19 @@ def ensure_cuda_setup(parent=None, force=False):
     gpus = detect_nvidia()
     if not gpus:
         if force:
-            QMessageBox.information(parent, "CUDA / CUDA", "CUDA acceleration requires an NVIDIA GPU. The lightweight shaders work through the CPU fallback on other GPUs.")
+            QMessageBox.information(parent, "CUDA / CUDA", "NVIDIA detection unavailable (NVML / CUDA / SMI). GPU не отвечает. Захват USB доступен на CPU. Проверьте режим дискретного GPU на ноутбуке.")
         return False
     if load_cuda_runtime():
         return True
     state = read_json(CUDA_STATE_FILE, {})
     if state.get("status") == "skipped" and not force:
         return False
-    if not cuda_driver_supported(gpus[0]):
+    if not gpus[0].get("driver") and gpus[0].get("api",0)<12000:
+        if force:
+            QMessageBox.information(parent,"CUDA",local("GPU detected. CUDA 12 compatibility could not be verified.",
+                "Карта обнаружена. Не удалось подтвердить поддержку CUDA 12. Проверьте версию драйвера в панели NVIDIA."))
+        return False
+    if not cuda_driver_supported(gpus[0]) and gpus[0].get("driver"):
         QMessageBox.information(
             parent, "CUDA driver / Драйвер CUDA",
             "Your NVIDIA driver is too old for CUDA 12. Update the NVIDIA driver first (Windows driver 528.33 or newer), then use the CUDA setup button.\n\n"
@@ -350,8 +340,18 @@ def ensure_cuda_setup(parent=None, force=False):
     progress.setWindowModality(Qt.ApplicationModal)
     progress.setMinimumDuration(0)
     progress.show()
-    QApplication.processEvents()
-    ok, message = install_cuda_runtime()
+    result=[]
+    def run_setup():
+        try:
+            result.append(install_cuda_runtime())
+        except BaseException as exc:
+            result.append((False,str(exc)))
+    worker=threading.Thread(target=run_setup)
+    worker.start()
+    while worker.is_alive():
+        QApplication.processEvents()
+        worker.join(.04)
+    ok,message=result[0]
     progress.close()
     if ok:
         QMessageBox.information(parent, "CUDA ready / CUDA готова", message)
@@ -800,7 +800,7 @@ class CaptureWorker(QThread):
                     ram=f"{self.proc.memory_info().rss/1024**3:.2f} GB"
                 except Exception:
                     cpu=ram="N/A"
-                gpu=detect_nvidia()
+                gpu=gpu_probe.telemetry()
                 g=gpu[0] if gpu else {}
                 avg=float(np.mean(frame_times)) if frame_times else elapsed
                 p95=float(np.percentile(frame_times,95)) if frame_times else elapsed
@@ -815,9 +815,9 @@ class CaptureWorker(QThread):
                     "over":str(over),
                     "cpu":cpu,
                     "ram":ram,
-                    "gpu":f"{g.get('gpu','N/A')}%",
-                    "temp":f"{g.get('temp','N/A')} °C",
-                    "vram":f"{g.get('used_mb',0)/1024:.1f}/{g.get('vram_mb',0)/1024:.1f} GB" if g else "N/A",
+                    "gpu":f"{g['gpu']}%" if g.get("gpu") is not None else "—",
+                    "temp":f"{g['temp']} °C" if g.get("temp") is not None else "—",
+                    "vram":f"{g.get('used_mb',0)/1024:.1f}/{g.get('vram_mb',0)/1024:.1f} GB" if g.get("vram_mb") else "—",
                     "backend":self.engine.backend_name,
                     "cuda":cuda_state,
                     "quality":f"L{self.adaptive.level if auto else 0} · {'AUTO / АВТО' if auto else 'MANUAL / ВРУЧНУЮ'}"
@@ -835,22 +835,22 @@ def local(en, ru):
 
 STUDIO_STYLE = """
 QMainWindow {background:#100c26}
-QWidget#studio {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #301844,stop:.38 #100e24,stop:.7 #15112e,stop:1 #142643)}
+QWidget#studio {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #211835,stop:.38 #100e24,stop:.7 #15112e,stop:1 #371d39)}
 QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget, QStackedWidget {background:transparent}
 QLabel#edition {color:#ff9acd;font-size:12px;letter-spacing:2px;font-weight:700}
 QLabel#signal {color:#ffe6fd;background:#372645;border-radius:10px;padding:6px 11px}
-QPushButton[preset="true"] {text-align:left;padding:8px 8px;font-weight:600}
+QPushButton[preset="true"] {text-align:left;padding:7px 8px;font-weight:600}
 QToolTip {background:#261938;color:white;border:1px solid #705998}
 QWidget {color:#eff3ff; font-family:"Segoe UI"; font-size:13px}
 QLabel {background:transparent}
-QFrame#panel {background:rgba(29,23,53,206); border:1px solid #493563; border-radius:14px}
-QLabel#brand {font-size:23px; font-weight:800}
+QFrame#panel {background:rgba(22,20,42,224); border:1px solid #3b3354; border-radius:10px}
+QLabel#brand {font-size:19px; font-weight:800}
 QLabel#muted {color:#c2b6d8}
-QLabel#section {font-weight:700; font-size:16px}
+QLabel#section {font-weight:700; font-size:14px}
 QLabel#metricValue {font-weight:700; font-size:18px; color:#9bf5df}
 QLabel#number {background:#352948; border-radius:5px; padding:3px; color:#b9fff0}
-QPushButton, QComboBox, QSpinBox, QLineEdit {background:#2c2348; border:1px solid #483963; border-radius:7px; padding:8px 10px}
-QComboBox QAbstractItemView {background:#2c2348; selection-background-color:#3b5165}
+QPushButton, QComboBox, QSpinBox, QLineEdit {background:#292641; border:1px solid #483963; border-radius:7px; padding:6px 9px}
+QComboBox QAbstractItemView {background:#292641; selection-background-color:#3b5165}
 QPushButton:hover, QComboBox:hover, QSpinBox:hover {background:#412e63; border-color:#cd82ff}
 QPushButton:checked, QTabBar::tab:selected {color:#ffd8fc; background:#422252; border:1px solid #d677ce}
 QPushButton#primary {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #ff84c2, stop:1 #bc96ff);color:#1b0e2d; font-weight:700}
@@ -858,7 +858,7 @@ QPushButton#primary:hover {background:#a6ffeb}
 QPushButton:focus, QComboBox:focus, QSpinBox:focus, QCheckBox:focus {border:1px solid #b6a5ff}
 QPushButton#primary:disabled, QPushButton:disabled {color:#8995ac; background:#241c39}
 QTabWidget::pane, QScrollArea {border:0}
-QTabBar::tab {background:rgba(29,23,53,206); color:#b8c5dc; border-radius:7px; padding:10px 7px; margin:0 2px; border:1px solid transparent}
+QTabBar::tab {background:rgba(22,20,42,224); color:#b8c5dc; border-radius:7px; padding:8px 6px; margin:0 2px; border:1px solid transparent}
 QTabBar::tab:hover {color:white; border-color:#62779a}
 QCheckBox {spacing:8px}
 QSlider::groove:horizontal {height:4px; background:#504064; border-radius:2px}
@@ -1132,8 +1132,8 @@ class MainWindow(QMainWindow):
         host.setObjectName("studio")
         self.setCentralWidget(host)
         root = QVBoxLayout(host)
-        root.setContentsMargins(16, 12, 16, 16)
-        root.setSpacing(14)
+        root.setContentsMargins(10, 8, 10, 10)
+        root.setSpacing(9)
 
         def label(layout, text, style="muted", wrap=False):
             widget = QLabel(text)
@@ -1157,12 +1157,12 @@ class MainWindow(QMainWindow):
         logo.setPixmap(make_hero_art(256,256).scaled(42,42,Qt.KeepAspectRatio,Qt.SmoothTransformation))
         header.addWidget(logo)
         label(header, "GtaUmerla", "brand")
-        label(header, "MIAMI   "+APP_VERSION, "edition")
+        label(header, APP_VERSION, "edition")
         header.addStretch()
         self.device=QComboBox()
         self.device.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.device.setMinimumWidth(170)
-        self.device.setMaximumWidth(380)
+        self.device.setMaximumWidth(420)
         self.device.setAccessibleName(local("Video input","Источник видео"))
         self.device.currentTextChanged.connect(self.device.setToolTip)
         header.addWidget(self.device,1)
@@ -1170,20 +1170,23 @@ class MainWindow(QMainWindow):
         self.connect_button = action(header, local("Connect","Подключить"), self.connect_capture, True)
         self.stop_button = action(header, local("Disconnect","Отключить"), self.disconnect_capture)
         self.stop_button.setEnabled(False)
+        self.snap=action(header,local("Screenshot","Снимок"),self.save_frame)
+        self.snap.setEnabled(False)
+        self.last_image=None
 
         body = QHBoxLayout()
-        body.setSpacing(14)
+        body.setSpacing(10)
         root.addLayout(body, 1)
         left = QVBoxLayout()
-        left.setSpacing(12)
+        left.setSpacing(9)
         body.addLayout(left, 1)
         self.preview_card = self.panel()
         left.addWidget(self.preview_card, 1)
         pv = QVBoxLayout(self.preview_card)
-        pv.setContentsMargins(14,14,14,14)
-        pv.setSpacing(12)
+        pv.setContentsMargins(7,7,7,7)
+        pv.setSpacing(7)
         heading = QHBoxLayout()
-        pv.addLayout(heading)
+
         self.status = label(heading, "●  OFFLINE","signal")
         self.input_mode=QComboBox()
         self.input_mode.setAccessibleName(local("Input format","Формат захвата"))
@@ -1196,7 +1199,10 @@ class MainWindow(QMainWindow):
         self.latency.setCheckable(True)
         self.latency.setToolTip(local("Temporarily disable grain and fog","Временно отключить зерно и туман"))
         action(heading, local("Fullscreen  F11","На весь экран  F11"), self.open_fullscreen)
-        self.source_info=label(pv,"","muted",True)
+        self.source_info=QLabel()
+        self.source_info.setObjectName("muted")
+        self.source_info.setWordWrap(True)
+        self.source_info.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         self.source_info.setTextFormat(Qt.PlainText)
         self.standby = local("Waiting for HDMI","Ожидание HDMI")
         self.preview = Monitor(self.standby)
@@ -1212,6 +1218,7 @@ class MainWindow(QMainWindow):
         self.hud_overlay.move(12,12)
         self.hud_overlay.hide()
         modes = QHBoxLayout()
+        pv.addLayout(heading)
         pv.addLayout(modes)
         self.mode_group = QButtonGroup(self)
         for title, mode in [(local("Original","Оригинал"),"Original"),
@@ -1222,15 +1229,29 @@ class MainWindow(QMainWindow):
             button.setCheckable(True)
             button.setChecked(mode == self.mode)
 
-        strip = self.panel()
-        left.addWidget(strip)
-        summary = QHBoxLayout(strip)
-        summary.setContentsMargins(18,10,18,10)
+        deck=QHBoxLayout()
+        deck.setSpacing(8)
+        left.addLayout(deck)
+        signal_card=self.panel()
+        deck.addWidget(signal_card,4)
+        signal_box=QVBoxLayout(signal_card)
+        signal_box.setContentsMargins(12,10,12,10)
+        label(signal_box,local("Video input","Видеовход"),"section")
+        signal_box.addWidget(self.source_info,1)
+        metrics_card=self.panel()
+        deck.addWidget(metrics_card,4)
+        summary=QGridLayout(metrics_card)
+        summary.setContentsMargins(12,9,12,9)
+        summary.setVerticalSpacing(4)
+        self.graph_card=self.panel()
+        deck.addWidget(self.graph_card,4)
+        timeline=QVBoxLayout(self.graph_card)
+        timeline.setContentsMargins(10,8,10,8)
+        label(timeline,local("Frame time","Время кадра"),"section")
         self.strip_graph=FrameGraph()
-        self.strip_graph.setFixedWidth(182)
-        summary.addWidget(self.strip_graph)
+        timeline.addWidget(self.strip_graph)
         self.tabs = QTabWidget()
-        self.tabs.setFixedWidth(388)
+        self.tabs.setFixedWidth(350)
         self.tabs.tabBar().setExpanding(True)
         self.tabs.tabBar().setDrawBase(False)
         body.addWidget(self.tabs)
@@ -1256,9 +1277,10 @@ class MainWindow(QMainWindow):
             label(layout,title,"section")
             return layout
 
-        effects = tab(local("Image","Картинка"))
-        hud = tab("Smart HUD")
-        stats = tab("GPU / FPS")
+        effects = tab(local("Quality","Качество"))
+        color = tab(local("Color","Цвет"))
+        hud = tab("HUD")
+        stats = tab("GPU")
         profiles = tab(local("Profiles","Профили"))
         neural = card(effects,local("Neural detail","Нейрообработка"))
         self.rows["neural"]=SliderRow("neural",local("Denoise + detail","Шум и детали"),0,100,55)
@@ -1291,7 +1313,7 @@ class MainWindow(QMainWindow):
         reset = QPushButton(local("Reset to HDR","Сбросить к HDR"))
         reset.clicked.connect(lambda: self.apply_shader(next(iter(SHADER_PRESETS))))
         grid.addWidget(reset,3,1)
-        ctrl = card(effects,local("Image tuning","Настройки изображения"))
+        ctrl = card(color,local("Image tuning","Настройки изображения"))
         lutrow = QHBoxLayout()
         ctrl.addLayout(lutrow)
         label(lutrow,local("Color palette","Палитра"))
@@ -1316,7 +1338,7 @@ class MainWindow(QMainWindow):
         self.advanced_toggle.toggled.connect(self.advanced_panel.setVisible)
         ctrl.addWidget(self.advanced_toggle)
         ctrl.addWidget(self.advanced_panel)
-        self.advanced_panel.hide()
+        self.advanced_toggle.setChecked(True)
 
         hc = card(hud,local("Mission text","Текст заданий"))
         self.hud_enabled = QCheckBox(local("Enable Smart HUD","Включить Smart HUD"))
@@ -1355,7 +1377,8 @@ class MainWindow(QMainWindow):
         ge = card(stats,local("Processing","Обработка"))
         self.gpu_label = label(ge,self.gpu_text(),wrap=True)
         self.cuda_idle = "CUDA READY" if load_cuda_runtime() else "CPU"
-        self.cuda_status_label = label(ge,self.cuda_idle)
+        self.cuda_status_label = label(ge,self.cuda_idle,wrap=True)
+        self.cuda_status_label.setToolTip(CUDA_ERROR)
         self.frame_target=QComboBox()
         self.frame_target.addItem(local("Auto · HDMI rate","Авто · частота HDMI"),0)
         for fps in (30,45,60):
@@ -1366,15 +1389,16 @@ class MainWindow(QMainWindow):
         self.auto_optimize = QCheckBox(local("Adaptive quality","Адаптивное качество"))
         self.auto_optimize.setChecked(True)
         self.auto_optimize.toggled.connect(self.push)
-        ge.addWidget(self.auto_optimize)
+        neural.addWidget(self.auto_optimize)
         self.osd=QCheckBox(local("Show overlay · F8","Показывать оверлей · F8"))
         self.osd.toggled.connect(self.refresh_overlay)
-        ge.addWidget(self.osd)
+        neural.addWidget(self.osd)
         label(ge,local("Processing time · last 120 frames","Время обработки · 120 кадров"))
         self.chart=FrameGraph()
         ge.addWidget(self.chart)
         label(ge,local("Pink line = frame budget","Розовая линия — бюджет кадра"),wrap=True)
-        action(ge,local("Auto tune","Автонастройка"),self.auto_tune)
+        action(sh,local("Auto tune","Автонастройка"),self.auto_tune)
+        action(ge,local("Rescan GPU","Проверить GPU"),self.rescan_gpu)
         action(ge,local("Set up CUDA","Настроить CUDA"),self.setup_cuda)
         perf = card(stats,local("Live metrics","Мониторинг"))
         self.metric_labels = {}
@@ -1385,7 +1409,8 @@ class MainWindow(QMainWindow):
             ("quality",local("Quality","Качество")), ("ram","RAM"), ("over",local("Over budget","Превышения"))]):
             row = QVBoxLayout() if i < 4 else QHBoxLayout()
             if i < 4:
-                summary.insertLayout(i,row)
+                summary.addLayout(row,i//2,i%2)
+                row.setSpacing(0)
             else:
                 perf.addLayout(row)
             label(row,title)
@@ -1423,8 +1448,9 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
-        if hasattr(self,"strip_graph"):
-            self.strip_graph.setVisible(self.width()>=1120)
+        if hasattr(self,"tabs") and hasattr(self,"osd"):
+            self.graph_card.setVisible(self.width()>=1100)
+            self.tabs.setFixedWidth(max(332,min(398,self.width()// 3-10)))
             self.refresh_overlay()
 
     def setup_updates(self, root, profiles):
@@ -1504,8 +1530,12 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(QUrl(f"{RELEASES_URL}/tag/{self.update_tag}"))
 
     def gpu_text(self):
-        if not self.gpu:return local("CPU shaders available","Шейдеры доступны на CPU")
-        return f"{self.gpu['name']} · {self.gpu['vram_mb']/1024:.1f} GB · {gpu_tier(self.gpu).upper()}"
+        if not self.gpu:
+            return local("NVIDIA unavailable · CPU active","NVIDIA не определена · обработка на CPU")
+        driver=self.gpu.get("driver") or f"CUDA API {self.gpu.get('api',0)/1000:g}"
+        memory=f" · {self.gpu['vram_mb']/1024:.1f} GB" if self.gpu.get('vram_mb') else ""
+        return f"{self.gpu['name']}{memory} · {driver} · {self.gpu.get('source','')}"
+
     def mark_shader_custom(self,*_):
         if getattr(self,"_applying_shader",False) or not hasattr(self,"shader"): return
         custom="Custom / Пользовательский"
@@ -1530,14 +1560,24 @@ class MainWindow(QMainWindow):
             if key in self.rows: self.rows[key].slider.setValue(int(value))
         self._applying_shader=False
         self.push()
+    def rescan_gpu(self):
+        self.gpus=detect_nvidia()
+        self.gpu=self.gpus[0] if self.gpus else {}
+        self.gpu_label.setText(self.gpu_text())
+        if CUDA_ERROR:
+            self.cuda_status_label.setText(CUDA_ERROR)
+
     def setup_cuda(self):
+        if self.worker:
+            QMessageBox.information(self,"CUDA",local("Disconnect capture before CUDA setup.",
+                "Перед установкой CUDA отключите захват."))
+            return
         ready=ensure_cuda_setup(self,force=True)
         self.gpus=detect_nvidia(); self.gpu=self.gpus[0] if self.gpus else {}
         self.gpu_label.setText(self.gpu_text())
         self.cuda_idle = "CUDA READY" if ready or load_cuda_runtime() else "CPU"
         self.cuda_status_label.setText("CUDA READY / CUDA ГОТОВА" if ready or load_cuda_runtime() else "CPU FALLBACK / РЕЗЕРВНЫЙ CPU · CUDA НЕ АКТИВНА")
-        if self.worker and self.worker.isRunning():
-            QMessageBox.information(self,"Restart capture / Перезапуск захвата","Reconnect the capture device to initialize the new CUDA backend.\nПереподключите карту захвата, чтобы активировать новый CUDA backend.")
+
     def auto_tune(self):
         if not self.gpu:
             self.apply_shader("Performance / Производительность")
@@ -1729,6 +1769,8 @@ class MainWindow(QMainWindow):
         self.signal_timeout.stop()
         self.status.setText(local("No frames","Нет кадров") if self.worker else "●  OFFLINE")
         self.status.setStyleSheet("color:#c2b6d8")
+        self.snap.setEnabled(False)
+        self.last_image=None
         self.preview.setText(self.standby)
         self.hud_overlay.clear()
         self.hud_overlay.hide()
@@ -1770,10 +1812,21 @@ class MainWindow(QMainWindow):
             self.status.setStyleSheet("color:#75eed3;font-weight:700")
         self.signal_timeout.start(2500)
         self.status.setText("●  LIVE")
+        self.last_image=q
+        if not self.snap.isEnabled():self.snap.setEnabled(True)
         pix=QPixmap.fromImage(q)
         self.preview.setPixmap(pix.scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation))
         if self.fullscreen and self.fullscreen.isVisible():
             self.fullscreen.show_frame(pix)
+
+    def save_frame(self):
+        image=self.last_image
+        if image is None:
+            return
+        name=datetime.now().strftime("GtaUmerla-%Y%m%d-%H%M%S.png")
+        path,_=QFileDialog.getSaveFileName(self,local("Screenshot","Снимок"),name,"PNG (*.png)")
+        if path and not image.save(path,"PNG"):
+            QMessageBox.warning(self,"PNG",local("Could not save file","Не удалось сохранить файл"))
 
     def update_metrics(self,m):
         if self.worker is None or self.sender() != self.worker:
@@ -1877,7 +1930,7 @@ def run_self_test():
         stage="MainWindow construction"
         window=MainWindow()
         stage="Neural engine and offline translation runtime"
-        import ctranslate2, sentencepiece
+        import ctranslate2, sentencepiece, pynvml
         if sys.platform=="win32":
             from cv2_enumerate_cameras.windows_backend import cameras_generator
         assert ctranslate2.Translator and sentencepiece.SentencePieceProcessor
@@ -1919,10 +1972,10 @@ def run_self_test():
 
 def main():
     app=QApplication(sys.argv); app.setStyle("Fusion")
-    splash=QLabel("GtaUmerla  ·  0.5.1 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
+    splash=QLabel("GtaUmerla  ·  0.5.2 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
     splash.setWindowFlags(Qt.SplashScreen|Qt.FramelessWindowHint); splash.setAlignment(Qt.AlignCenter)
     splash.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10152d,stop:0.55 #20213a,stop:1 #101d29);color:#75eed3;font:bold 22px 'Segoe UI';padding:48px;border:2px solid #d677ce;border-radius:18px")
-    splash.show(); app.processEvents(); ensure_cuda_setup(); app.processEvents(); win=MainWindow()
+    splash.show(); app.processEvents(); win=MainWindow()
     from PySide6.QtCore import QTimer
     QTimer.singleShot(800,splash.close); QTimer.singleShot(800,win.show)
     win.start_updates()

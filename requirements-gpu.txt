@@ -1,4 +1,3 @@
-# Optional CUDA 12 acceleration for source installs / Опциональное CUDA 12-ускорение для установки из исходников
-# Official Windows EXE offers a per-user first-run installer / Официальный EXE предлагает установку в профиль пользователя при первом запуске
+# Optional CUDA 12 acceleration · Windows x64
 -r requirements.txt
-cupy-cuda12x[ctk]>=13.3,<14
+cupy-cuda12x[ctk]==14.3.0

@@ -26,18 +26,23 @@
 3. В «Авто» приложение проверяет формат драйвера и запасные режимы MJPEG. Можно отключить захват и выбрать **720p30**, **1080p30** или **1080p60**. Фактическое разрешение отображается над видео.
 4. Если карта видна, но сигнала нет, проверьте источник вне приложения в «Камере» Windows, затем закройте её. Для игровой трансляции проверьте совместимость HDMI-сигнала и HDCP. Защищённые видеосервисы не предназначены для захвата.
 
-## Что нового в 0.5.1 BETA
+## Что нового в 0.5.2 BETA
+
+**USB и NVIDIA на ноутбуках.** Захват работает без установки CUDA. Приложение проверяет NVML, CUDA Driver и затем NVIDIA SMI. Отсутствие показаний температуры или загрузки больше не исключает видеокарту из списка. Во время захвата мониторинг работает через NVML без вызовов консольных утилит.
+
+Для ускорения отключите захват и откройте **GPU → Проверить GPU → Настроить CUDA**. При согласии установщик скачает компоненты CuPy 14 и CUDA 12 в профиль Windows. Для этого нужен интернет и несколько гигабайт свободного места. После установки выполняется проверка фильтра на GPU. Журнал установки находится в `%LOCALAPPDATA%\GtaUmerla\cuda_install.log`.
 
 | Раздел | Что попробовать |
 | --- | --- |
-| **Картинка** | Ползунок «Шум и детали» регулирует локальную нейросетевую коррекцию яркости. При 0% фильтр отключён. Семь пресетов меняют цвет и эффекты. |
-| **Smart HUD** | Выберите задания и субтитры, только нижнюю часть экрана или весь кадр. Символ ◆ отмечает вероятную цель задания. |
-| **GPU / FPS** | Включите оверлей клавишей **F8**. Розовая линия показывает бюджет обработки. График хранит до 120 замеров. |
+| **Качество** | Ползунок «Шум и детали» регулирует локальную нейросетевую коррекцию яркости. При 0% фильтр отключён. Семь пресетов меняют цвет и эффекты. |
+| **Цвет** | Настройте палитру, резкость, экспозицию, свечение и другие эффекты. Кнопка «Снимок» сохраняет текущий кадр в PNG. |
+| **HUD** | Выберите задания и субтитры, только нижнюю часть экрана или весь кадр. Символ ◆ отмечает вероятную цель задания. |
+| **GPU** | Включите оверлей клавишей **F8**. Розовая линия показывает бюджет обработки. График хранит до 120 замеров. |
 | **Профили** | Сохраните настройки, экспортируйте пресет, настройте запуск Lossless Scaling или проверьте обновления. |
 
 ### Перевод английской речи по субтитрам
 
-Включите английские субтитры в игре. В **Smart HUD** выберите **English**, нажмите **Скачать Argos · 196 МБ** и дождитесь проверки SHA-256. Переключатель **Локальный перевод · EN → RU** включится после загрузки. Перевод работает без интернета. Приложение читает видимый текст и не распознаёт звук. При пропусках попробуйте «Только субтитры» и увеличьте шрифт в игре.
+Включите английские субтитры в игре. В **HUD** выберите **English**, нажмите **Скачать Argos · 196 МБ** и дождитесь проверки SHA-256. Переключатель **Локальный перевод · EN → RU** включится после загрузки. Перевод работает без интернета. Приложение читает видимый текст и не распознаёт звук. При пропусках попробуйте «Только субтитры» и увеличьте шрифт в игре.
 
 Tesseract с английскими и русскими моделями входит в EXE. [Модель Argos EN → RU](https://community.libretranslate.com/t/new-argos-model-en-ru-and-ru-en/872/) хранится в `%LOCALAPPDATA%\GtaUmerla\translate-en_ru-1_9`. Кадры и распознанные строки обрабатываются локально. Загрузка модели, проверка релизов и необязательная установка CUDA используют интернет.
 
@@ -59,12 +64,12 @@ Tesseract с английскими и русскими моделями вхо�
 
 ## English
 
-**Miami Studio 0.5.1 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. Use HDMI passthrough to a TV for the lowest input latency.
+**Miami Studio 0.5.2 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. Use HDMI passthrough to a TV for the lowest input latency.
 
-- **Image** offers seven presets and a CPU neural filter for detail and noise. Set strength to zero to bypass it. The network is trained on procedural edges and noise. Its weights and [training script](tools/train_detail.py) are included in this repository.
-- **Smart HUD** uses bundled English and Russian OCR. For offline English-to-Russian subtitles choose English and download the optional Argos model once (196 MB, SHA-256 checked). Frames and recognized text stay on your PC. Text recognition and translations may be inaccurate.
-- **GPU / FPS** shows processing time for up to 120 frames. **F8** toggles telemetry. **F11** toggles fullscreen and **Esc** exits it. Adaptive quality can suspend the neural filter under sustained load. FPS describes app throughput, independent of console or LSFG frame rates.
+- **Quality / Color** offers seven presets and a CPU neural filter for detail and noise. Set strength to zero to bypass it. The network is trained on procedural edges and noise. Its weights and [training script](tools/train_detail.py) are included in this repository.
+- **HUD** uses bundled English and Russian OCR. For offline English-to-Russian subtitles choose English and download the optional Argos model once (196 MB, SHA-256 checked). Frames and recognized text stay on your PC. Text recognition and translations may be inaccurate.
+- **GPU** shows processing time for up to 120 frames. **F8** toggles telemetry. **F11** toggles fullscreen and **Esc** exits it. Adaptive quality can suspend the neural filter under sustained load. FPS describes app throughput, independent of console or LSFG frame rates.
 - **Profiles** manages presets, optional Lossless Scaling helpers and release checks. GitHub checks run at startup and every 15 minutes. Updates require manual installation.
-- Capture is capped at 1080p60. Optional CUDA setup is available for compatible NVIDIA systems. CPU processing works without CUDA. The app does not modify the game or console. Lossless Scaling handles frame generation.
+- Capture is capped at 1080p60. Disconnect capture before using GPU → Rescan GPU → Set up CUDA. Detection tolerates missing sensors and falls back from NVML to the CUDA driver and NVIDIA SMI. Optional CUDA setup downloads several GB of components and tests GPU computation. CPU processing works without CUDA. The app does not modify the game or console. Lossless Scaling handles frame generation.
 
 [Report an issue](https://github.com/TechNoLimitDEV/GtaUmerla/issues) with your Windows version, capture card, GPU, driver and reproduction steps. Omit personal information.

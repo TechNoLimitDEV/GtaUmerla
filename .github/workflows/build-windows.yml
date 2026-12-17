@@ -140,6 +140,8 @@ jobs:
             ### Русский
             Скачайте **GtaUmerla.exe** из Assets ниже. Сборка для Windows 11 x64.
 
+            - **NVIDIA** · Обнаружение через NVML и драйвер CUDA. Установка ускорения по желанию на вкладке GPU с тестом вычислений. Сбой датчика не блокирует определение карты.
+            - Компактные панели качества, цвета и мониторинга. Снимок текущего кадра в PNG.
             - **USB 3.0** · Нажмите «Обновить», выберите карту по имени и нажмите «Подключить». При чёрном экране попробуйте 720p30. Исправлен запуск nvidia-smi с видимым окном консоли.
             - Интерфейс Miami с полупрозрачными панелями и неоновыми градиентами.
             - Нейрообработка яркости для снижения шума и коррекции деталей. При 0% фильтр выключен.
@@ -147,7 +149,7 @@ jobs:
             - F8 включает оверлей с графиком времени обработки. F11 открывает полный экран. Автоподбор качества учитывает выбранный бюджет кадра.
 
             ### English
-            Download **GtaUmerla.exe** below for Windows 11 x64. Select your USB capture device by name. Auto mode tries native video and MJPEG profiles. Miami Studio adds neural detail restoration, HUD region selection, optional offline English-to-Russian subtitle translation, an F8 performance overlay and adjustable processing budgets. English and Russian OCR are bundled. CUDA remains optional.
+            Download **GtaUmerla.exe** below for Windows 11 x64. GPU detection now supports NVML and direct CUDA queries. Use GPU → Set up CUDA while disconnected to install optional acceleration. Select your USB capture device by name. Auto mode tries native video and MJPEG profiles. Miami Studio adds neural detail restoration, HUD region selection, optional offline English-to-Russian subtitle translation, an F8 performance overlay and adjustable processing budgets. English and Russian OCR are bundled. CUDA remains optional.
 
             [Инструкция / Guide](https://github.com/TechNoLimitDEV/GtaUmerla#readme) · [Issues](https://github.com/TechNoLimitDEV/GtaUmerla/issues)
 
