@@ -93,7 +93,7 @@ class NvidiaPerformanceEngine:
         except Exception:
             self.opencv_cuda_enabled = False
         self.cuda_available = self.cupy_enabled or self.opencv_cuda_enabled
-        self.backend_name = "CuPy CUDA" if self.cupy_enabled else ("OpenCV CUDA" if self.opencv_cuda_enabled else "CPU adaptive fallback")
+        self.backend_name = "CuPy CUDA / CUDA CuPy" if self.cupy_enabled else ("OpenCV CUDA / CUDA OpenCV" if self.opencv_cuda_enabled else "CPU adaptive fallback / CPU с адаптивным качеством")
 
     def gaussian_blur(self, image, sigma):
         if self.opencv_cuda_enabled:
@@ -114,7 +114,7 @@ class NvidiaPerformanceEngine:
             except Exception:
                 self.opencv_cuda_enabled = False
                 self.cuda_available = self.cupy_enabled
-                self.backend_name = "CPU adaptive fallback"
+                self.backend_name = "CPU adaptive fallback / CPU с адаптивным качеством"
         return cv2.GaussianBlur(image, (0,0), float(sigma))
 
     def process(self, frame, opts, rng):
@@ -127,7 +127,7 @@ class NvidiaPerformanceEngine:
             except Exception:
                 self.cupy_enabled = False
                 self.cuda_available = self.opencv_cuda_enabled
-                self.backend_name = "OpenCV CUDA" if self.opencv_cuda_enabled else "CPU adaptive fallback"
+                self.backend_name = "OpenCV CUDA / CUDA OpenCV" if self.opencv_cuda_enabled else "CPU adaptive fallback / CPU с адаптивным качеством"
         return effects(frame, opts, rng, self)
 
 
@@ -265,7 +265,7 @@ class SmartHUDWorker(QThread):
         self.wait(4000)
     def run(self):
         if pytesseract is None:
-            self.status.emit("OCR wrapper unavailable; reinstall GtaUmerla.")
+            self.status.emit("OCR wrapper unavailable / Модуль OCR недоступен; reinstall GtaUmerla / переустановите GtaUmerla.")
             return
         while not self._stop_event.wait(1.5):
             with self._lock:
@@ -280,10 +280,10 @@ class SmartHUDWorker(QThread):
                         exe=candidate
                         break
             if not exe or not Path(exe).exists():
-                message="OCR не настроен: установите Tesseract и укажите tesseract.exe"
+                message="OCR not configured / OCR не настроен: install Tesseract / установите Tesseract и выберите tesseract.exe"
                 if message!=self._last_message:
                     self.status.emit(message)
-                    self.text.emit("SMART HUD · Установите Tesseract OCR для чтения заданий")
+                    self.text.emit("SMART HUD / ИГРОВОЙ HUD · Install Tesseract OCR to read objectives / установите Tesseract OCR для чтения заданий")
                     self._last_message=message
                 continue
             try:
@@ -296,10 +296,10 @@ class SmartHUDWorker(QThread):
                 gray=cv2.threshold(gray,0,255,cv2.THRESH_BINARY+cv2.THRESH_OTSU)[1]
                 raw=pytesseract.image_to_string(gray,lang=self.language,config="--oem 3 --psm 6",timeout=2)
                 self.text.emit(summarize_hud_text(raw))
-                self.status.emit("OCR активен · анализ видимого текста раз в ~1.5 сек")
+                self.status.emit("OCR active / OCR активен · visible text scan every ~1.5 sec / анализ видимого текста каждые ~1,5 сек")
                 self._last_message=""
             except Exception as exc:
-                message="OCR: "+str(exc)[:140]
+                message="OCR error / Ошибка OCR: "+str(exc)[:120]
                 if message!=self._last_message:
                     self.status.emit(message)
                     self._last_message=message
@@ -388,7 +388,7 @@ class CaptureWorker(QThread):
         cap=cv2.VideoCapture(self.index,cv2.CAP_DSHOW)
         if not cap.isOpened():
             cap.release()
-            self.status.emit("Не удалось открыть карту захвата. Проверьте устройство и драйвер.",False)
+            self.status.emit("Cannot open capture device / Не удалось открыть карту захвата. Check device and driver / Проверьте устройство и драйвер.",False)
             return
         cap.set(cv2.CAP_PROP_FRAME_WIDTH,1920)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT,1080)
@@ -398,7 +398,7 @@ class CaptureWorker(QThread):
         h=int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         source_fps=cap.get(cv2.CAP_PROP_FPS) or 60
         target_ms=1000.0/max(source_fps,1)
-        self.status.emit(f"HDMI {w}×{h} · {source_fps:.0f} FPS · {self.engine.backend_name}",True)
+        self.status.emit(f"HDMI {w}×{h} · {source_fps:.0f} FPS · {self.engine.backend_name} / режим обработки",True)
         n=0
         over=0
         cuda_frames=0
@@ -455,7 +455,7 @@ class CaptureWorker(QThread):
                 g=gpu[0] if gpu else {}
                 avg=float(np.mean(frame_times)) if frame_times else elapsed
                 p95=float(np.percentile(frame_times,95)) if frame_times else elapsed
-                cuda_state="ACTIVE" if cuda_frames else ("AVAILABLE" if self.engine.cuda_available else "OFF")
+                cuda_state="ACTIVE / АКТИВНО" if cuda_frames else ("AVAILABLE / ДОСТУПНО" if self.engine.cuda_available else "OFF / ВЫКЛ")
                 self.metrics.emit({
                     "fps":f"{n/(now-t0):.1f}",
                     "frame_ms":f"{avg:.1f} ms",
@@ -468,7 +468,7 @@ class CaptureWorker(QThread):
                     "vram":f"{g.get('used_mb',0)/1024:.1f}/{g.get('vram_mb',0)/1024:.1f} GB" if g else "N/A",
                     "backend":self.engine.backend_name,
                     "cuda":cuda_state,
-                    "quality":f"L{self.adaptive.level if auto else 0} · {'AUTO' if auto else 'MANUAL'}"
+                    "quality":f"L{self.adaptive.level if auto else 0} · {'AUTO / АВТО' if auto else 'MANUAL / ВРУЧНУЮ'}"
                 })
                 n=0
                 over=0
@@ -492,8 +492,8 @@ class SliderRow(QWidget):
 class Fullscreen(QMainWindow):
     def __init__(self,parent):
         super().__init__(parent)
-        self.setWindowTitle("GtaUmerla Fullscreen Preview")
-        self.label=QLabel("Ожидание HDMI-сигнала")
+        self.setWindowTitle("GtaUmerla Fullscreen Preview / Полноэкранный предпросмотр")
+        self.label=QLabel("Waiting for HDMI signal / Ожидание HDMI-сигнала")
         self.label.setAlignment(Qt.AlignCenter)
         self.label.setStyleSheet("background:#000;color:#c7ff72;font-size:22px")
         self.hud_overlay=QLabel("SMART HUD · ожидание",self.label)
@@ -621,7 +621,7 @@ class MainWindow(QMainWindow):
         bench=QPushButton("Export anonymous stats / Экспорт обезличенной статистики"); bench.clicked.connect(self.export_benchmark); foot.addWidget(bench)
         support=QPushButton("Bug report / Сообщить об ошибке · GPU support / Поддержка видеокарт"); support.clicked.connect(lambda:__import__("webbrowser").open(TELEGRAM)); foot.addWidget(support)
         root.addLayout(foot)
-        note=QLabel("Screen-space effects cannot create true game lights, geometry or depth-aware shadows. FPS is GtaUmerla processing rate, not PS5 game FPS or LSFG output FPS. For lowest play latency, use capture-card HDMI passthrough to your TV."); note.setObjectName("muted"); note.setWordWrap(True); root.addWidget(note)
+        note=QLabel("Screen-space effects cannot create true game lights, geometry or depth-aware shadows / Экранные эффекты не создают настоящую геометрию, освещение или тени с учётом глубины. App FPS is processing rate, not PS5 or LSFG FPS / FPS приложения — скорость обработки, а не FPS PS5 или LSFG. For lowest latency, connect capture-card HDMI passthrough directly to your TV / Для минимальной задержки подключите HDMI passthrough карты захвата напрямую к телевизору."); note.setObjectName("muted"); note.setWordWrap(True); root.addWidget(note)
         host=QWidget(); host.setLayout(root); self.setCentralWidget(host)
     def gpu_text(self):
         if not self.gpu:return "NVIDIA GPU not detected / Видеокарта NVIDIA не обнаружена · AMD unsupported in beta / AMD пока не поддерживается"
@@ -641,7 +641,7 @@ class MainWindow(QMainWindow):
         for key,value in values.items():
             self.rows[key].slider.setValue(value)
         self.auto_optimize.setChecked(True)
-        QMessageBox.information(self,"NVIDIA Auto Tune",f"Applied conservative {tier.upper()} settings for {self.gpu.get('name','NVIDIA GPU')} ({v/1024:.1f} GB VRAM). The engine uses CUDA when a compatible CuPy/OpenCV CUDA runtime is available; otherwise it falls back to CPU and adapts effect quality. No FPS guarantee.")
+        QMessageBox.information(self,"NVIDIA Auto Tune",f"Applied conservative settings / Применены безопасные настройки {tier.upper()} для {self.gpu.get('name','NVIDIA GPU')} ({v/1024:.1f} GB VRAM). CUDA is used only when compatible / CUDA используется только при наличии совместимой среды; otherwise CPU fallback / иначе включается CPU fallback. No FPS guarantee / FPS не гарантируется.")
         self.push()
     def options(self):
         d={k:r.get() for k,r in self.rows.items()}; d["lut"]=self.lut.currentText(); return d
@@ -649,7 +649,7 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning():
             self.worker.configure(self.options(),self.mode,self.low_latency,self.auto_optimize.isChecked())
     def select_tesseract(self):
-        path,_=QFileDialog.getOpenFileName(self,"Select Tesseract OCR executable","","tesseract.exe (tesseract.exe)")
+        path,_=QFileDialog.getOpenFileName(self,"Select Tesseract OCR executable / Выберите исполняемый файл Tesseract OCR","","Tesseract executable / Исполняемый файл Tesseract (tesseract.exe)")
         if path:
             self.tesseract_path=path
             settings=read_json(SETTINGS_FILE,{})
@@ -711,7 +711,7 @@ class MainWindow(QMainWindow):
         self.status.setText("DISCONNECTED / НЕ ПОДКЛЮЧЕНО")
     def set_status(self,s,ok):
         self.status.setText(("● CONNECTED / ПОДКЛЮЧЕНО · " if ok else "● DISCONNECTED / ОТКЛЮЧЕНО · ")+s)
-        if not ok and "Не удалось" in s: QMessageBox.warning(self,"Capture error",s)
+        if not ok and "Не удалось" in s: QMessageBox.warning(self,"Capture error / Ошибка захвата",s)
     def show_frame(self,q):
         pix=QPixmap.fromImage(q).scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation)
         self.preview.setPixmap(pix)
@@ -751,7 +751,7 @@ class MainWindow(QMainWindow):
             self.profile.setCurrentText(name); self.apply_profile(name)
         except Exception as e: QMessageBox.warning(self,"Invalid preset / Ошибка пресета",str(e))
     def toggle_latency(self):
-        self.low_latency=not self.low_latency; self.latency.setText("Low Input Lag: ON" if self.low_latency else "Low Input Lag / Низкая задержка: OFF / ВЫКЛ")
+        self.low_latency=not self.low_latency; self.latency.setText("Low Input Lag / Низкая задержка: ON / ВКЛ" if self.low_latency else "Low Input Lag / Низкая задержка: OFF / ВЫКЛ")
         if self.low_latency:
             self.rows["grain"].slider.setValue(0); self.rows["fog"].slider.setValue(0)
         self.push()
