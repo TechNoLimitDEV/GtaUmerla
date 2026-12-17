@@ -1,0 +1,42 @@
+name: GPU compatibility report
+description: Report an NVIDIA GPU detection, driver or performance issue
+title: "[GPU] "
+labels: ["gpu-compatibility"]
+body:
+  - type: input
+    id: gpu
+    attributes:
+      label: NVIDIA GPU model
+    validations:
+      required: true
+  - type: input
+    id: vram
+    attributes:
+      label: VRAM capacity
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: NVIDIA driver version
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+    validations:
+      required: true
+  - type: textarea
+    id: issue
+    attributes:
+      label: What is not working?
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I removed usernames, serial numbers and other personal information.
+          required: true
