@@ -1,0 +1,63 @@
+name: Community benchmark
+description: Voluntarily share anonymized GtaUmerla performance results
+title: "[BENCHMARK] "
+labels: ["benchmark", "community"]
+body:
+  - type: markdown
+    attributes:
+      value: "Submit only if you consent. Never include serial numbers, usernames, account IDs or private screenshots."
+  - type: input
+    id: gpu
+    attributes:
+      label: NVIDIA GPU model
+      placeholder: "GeForce RTX 3050 4 GB"
+    validations:
+      required: true
+  - type: input
+    id: vram
+    attributes:
+      label: VRAM
+      placeholder: "4 GB"
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: NVIDIA driver version
+      placeholder: "e.g. 5xx.xx"
+    validations:
+      required: true
+  - type: input
+    id: capture
+    attributes:
+      label: Capture card model
+      placeholder: "Brand and model"
+    validations:
+      required: true
+  - type: input
+    id: input_mode
+    attributes:
+      label: Input mode
+      placeholder: "1920x1080 @ 60 FPS"
+    validations:
+      required: true
+  - type: input
+    id: profile
+    attributes:
+      label: GtaUmerla profile
+      placeholder: "Natural / Night Drive / custom"
+  - type: input
+    id: app_fps
+    attributes:
+      label: GtaUmerla capture/processing FPS
+      placeholder: "e.g. 59.8"
+  - type: input
+    id: frame_ms
+    attributes:
+      label: Processing time (ms)
+      placeholder: "e.g. 8.4"
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: "Optional: temperatures, GPU utilization, stutters, effect settings."
