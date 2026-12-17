@@ -49,7 +49,7 @@ class Launcher : Window {
         ((Grid)root.FindName("hero")).MouseLeftButtonDown+=delegate {DragMove();};
         ((Button)root.FindName("exit")).Click+=delegate {Close();};
         ((Button)root.FindName("mini")).Click+=delegate {WindowState=WindowState.Minimized;};
-        ((TextBlock)root.FindName("version")).Text="v"+VersionName+"   /   BETA";
+        ((TextBlock)root.FindName("version")).Text="v"+VersionName+"   /   Windows x64";
         ((TextBlock)root.FindName("heading")).Text=L("Installation folder","Папка установки");
         folder=(TextBlock)root.FindName("folder");
         hint=(TextBlock)root.FindName("hint");

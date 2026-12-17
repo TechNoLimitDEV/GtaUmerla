@@ -7,6 +7,7 @@ from PySide6.QtGui import QPainter,QColor,QLinearGradient,QRadialGradient,QPolyg
 from PySide6.QtWidgets import (QWidget,QFrame,QLabel,QPushButton,QComboBox,
     QHBoxLayout,QVBoxLayout,QDialog,QDialogButtonBox,QFormLayout)
 import directshow
+from studio_style import icon, tool
 
 
 def tr(en,ru):
@@ -68,8 +69,8 @@ def landscape(p,w,h,theme):
     for i in range(420):
         p.setBrush(QColor(220,240,255,rng.randrange(55,210)))
         p.drawEllipse(QPointF(rng.random()*w,rng.random()*h*.65),rng.uniform(.3,1.3),.8)
-    x,y=w*(.78 if theme!=2 else .24),h*.34
-    r=min(w,h)*.105
+    x,y=w*.49,h*.27
+    r=min(w,h)*.093
     glow=QRadialGradient(x,y,r*3.6)
     glow.setColorAt(0,QColor(moon))
     glow.setColorAt(1,QColor(145,195,255,0))
@@ -99,60 +100,71 @@ def landscape(p,w,h,theme):
 
 
 class Home(QWidget):
-    def __init__(self,studio):
+    def __init__(self,studio,version):
         super().__init__()
         self.studio=studio
         self.cache=None
         layout=QVBoxLayout(self)
-        layout.setContentsMargins(32,22,32,24)
+        layout.setContentsMargins(36,24,36,24)
         header=QHBoxLayout()
         layout.addLayout(header)
-        brand=QLabel("◈   G T A U M E R L A")
-        brand.setStyleSheet("font-size:16px;font-weight:800")
+        mark=QLabel()
+        mark.setPixmap(icon("logo","#ff965b").pixmap(34,34))
+        header.addWidget(mark)
+        brand=QLabel("GtaUmerla")
+        brand.setStyleSheet("font-size:19px;font-weight:700")
         header.addWidget(brand)
         header.addStretch()
         self.theme=QComboBox()
         self.theme.addItems(["Orbit","Sunset","Boreal"])
         self.theme.setAccessibleName(tr("Appearance","Оформление"))
         header.addWidget(self.theme)
-        def button(row,title,fn):
+
+        def button(row,title,fn,glyph=None):
             b=QPushButton(title)
             b.setCursor(Qt.PointingHandCursor)
+            if glyph:
+                b.setIcon(icon(glyph))
             b.clicked.connect(fn)
             row.addWidget(b)
             return b
-        button(header,tr("Open studio  →","В студию  →"),studio.show_studio)
-        layout.addStretch(3)
+
+        button(header,tr("Studio","В студию"),studio.show_studio,"layers")
+        layout.addStretch()
         row=QHBoxLayout()
         layout.addLayout(row)
-        self.left=QWidget()
-        self.right=QWidget()
-        row.addWidget(self.left)
-        center=QVBoxLayout()
-        row.addLayout(center)
-        self.row=row
-        title=QLabel("MIAMI")
-        title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet("font-size:63px;font-weight:900;letter-spacing:9px;color:white")
-        center.addWidget(title)
-        tag=QLabel("V I D E O    S T U D I O     /     0 7")
-        tag.setStyleSheet("font-size:12px;font-weight:700;letter-spacing:2px;color:#d6efff")
-        tag.setAlignment(Qt.AlignCenter)
-        center.addWidget(tag)
-        center.addSpacing(18)
+        hero=QVBoxLayout()
+        row.addLayout(hero,1)
+        hero.addStretch()
+        self.kicker=QLabel("M I A M I     /     V I D E O   S T U D I O")
+        hero.addWidget(self.kicker)
+        title=QLabel(tr("Your video,\nyour way","Видео в вашем\nстиле"))
+        title.setStyleSheet("font-size:50px;font-weight:800;letter-spacing:-2px;color:white")
+        hero.addWidget(title)
+        hero.addSpacing(18)
+        other=QHBoxLayout()
+        hero.addLayout(other)
+        button(other,tr("Open video","Открыть видео"),studio.open_video,"folder")
+        button(other,tr("Demo scene","Демо-сцена"),studio.demo_button.click,"play")
+        other.addStretch()
+        hero.addStretch()
         panel=QFrame()
         panel.setObjectName("hub")
-        panel.setFixedWidth(464)
-        center.addWidget(panel)
+        panel.setFixedWidth(414)
+        row.addWidget(panel)
         box=QVBoxLayout(panel)
-        box.setContentsMargins(22,19,22,21)
+        box.setContentsMargins(24,22,24,24)
         box.setSpacing(12)
         caption=QHBoxLayout()
         box.addLayout(caption)
-        caption.addWidget(QLabel(tr("Capture device","Карта захвата")))
+        name=QLabel(tr("Capture card","Карта захвата"))
+        name.setStyleSheet("font-size:20px;font-weight:700")
+        caption.addWidget(name)
         caption.addStretch()
         self.count=QLabel()
         caption.addWidget(self.count)
+        box.addSpacing(4)
+        box.addWidget(QLabel(tr("Video input","Видеовход")))
         source=QHBoxLayout()
         box.addLayout(source)
         self.device=QComboBox()
@@ -163,32 +175,30 @@ class Home(QWidget):
         self.device.activated.connect(studio.device.setCurrentIndex)
         studio.device.currentIndexChanged.connect(self.device.setCurrentIndex)
         source.addWidget(self.device,1)
-        button(source,tr("Refresh","Обновить"),studio.refresh_devices)
-        opts=QHBoxLayout()
-        box.addLayout(opts)
+        tool(button(source,tr("Refresh","Обновить"),studio.refresh_devices),"refresh")
+        box.addWidget(QLabel(tr("Capture format","Формат захвата")))
         self.size_box=QComboBox()
         self.size_box.setModel(studio.input_mode.model())
+        self.size_box.setAccessibleName(tr("Capture format","Формат захвата"))
         self.size_box.view().setMinimumWidth(310)
         self.size_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.size_box.activated.connect(studio.input_mode.setCurrentIndex)
         studio.input_mode.currentIndexChanged.connect(self.size_box.setCurrentIndex)
-        opts.addWidget(self.size_box,1)
-        self.properties=button(opts,tr("Device modes","Режимы карты"),studio.card_modes)
+        box.addWidget(self.size_box)
+        opts=QHBoxLayout()
+        box.addLayout(opts)
+        self.properties=button(opts,tr("Device modes","Режимы карты"),studio.card_modes,"settings")
         button(opts,tr("By name","По имени"),studio.manual_source)
-        self.connect_button=button(box,tr("START CAPTURE","НАЧАТЬ ЗАХВАТ"),studio.connect_capture)
+        box.addSpacing(6)
+        self.connect_button=button(box,tr("Start capture","Начать захват"),studio.connect_capture)
         self.connect_button.setObjectName("launch")
-        self.connect_button.setMinimumHeight(48)
-        other=QHBoxLayout()
-        box.addLayout(other)
-        button(other,tr("Open video","Открыть видео"),studio.open_video)
-        button(other,tr("Demo scene","Демо-сцена"),studio.demo_button.click)
-        row.addWidget(self.right)
-        layout.addStretch(4)
+        self.connect_button.setMinimumHeight(44)
+        layout.addStretch()
         footer=QHBoxLayout()
         layout.addLayout(footer)
-        footer.addWidget(QLabel("MIAMI STUDIO    /    0.7.0 BETA"))
+        footer.addWidget(QLabel("MIAMI STUDIO    /    "+version))
         footer.addStretch()
-        footer.addWidget(QLabel("HDMI    •    DIRECTSHOW    •    WEBGPU"))
+        footer.addWidget(QLabel("HDMI    /    DIRECTSHOW    /    WEBGPU"))
         self.theme.currentIndexChanged.connect(self.apply_theme)
         self.apply_theme(0)
         self.sync()
@@ -204,18 +214,17 @@ class Home(QWidget):
 
     def apply_theme(self,n):
         self.cache=None
-        self.row.setStretch(0,[1,1,4][n])
-        self.row.setStretch(2,[1,4,1][n])
         accent=["#85e5ff","#ffb484","#80f0bf"][n]
         self.setStyleSheet("""
-        QFrame#hub {background:rgba(8,14,30,225);border:1px solid rgba(210,230,255,60);border-radius:20px}
-        QPushButton,QComboBox {background:rgba(38,50,75,210);border:1px solid #43516a;padding:9px 12px;border-radius:8px}
-        QPushButton:hover,QComboBox:hover {background:#394e72;border-color:white}
+        QFrame#hub {background:rgba(19,20,25,245);border:1px solid rgba(210,230,255,40);border-radius:20px}
+        QPushButton,QComboBox {background:rgba(42,44,52,230);border:1px solid #41434e;padding:9px 12px;border-radius:8px}
+        QPushButton:hover,QComboBox:hover {background:#383942;border-color:white}
         QPushButton#launch {background:ACCENT;color:#102032;font-weight:800;letter-spacing:1px;font-size:15px}
         QPushButton#launch:hover {background:white}
         QPushButton#launch:disabled {background:#374760;color:#a5b7d3}
         """.replace("ACCENT",accent))
         self.count.setStyleSheet("color:"+accent)
+        self.kicker.setStyleSheet("font-weight:700;color:"+accent)
         self.update()
 
     def paintEvent(self,event):
@@ -224,6 +233,10 @@ class Home(QWidget):
             p=QPainter(self.cache)
             p.setRenderHint(QPainter.Antialiasing)
             landscape(p,self.width(),self.height(),self.theme.currentIndex())
+            shadow=QLinearGradient(0,0,self.width()*.65,0)
+            shadow.setColorAt(0,QColor(8,9,14,196))
+            shadow.setColorAt(1,QColor(8,9,14,0))
+            p.fillRect(self.rect(),shadow)
             p.end()
         painter=QPainter(self)
         painter.drawPixmap(0,0,self.cache)

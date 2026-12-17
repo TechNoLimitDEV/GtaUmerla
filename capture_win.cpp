@@ -53,9 +53,10 @@ class Latest final : public GrabCallback {
     std::atomic<ULONG> refs{1};
     std::mutex lock;
     std::vector<BYTE> pixels;
+    const size_t rowBytes, rows;
 public:
     HANDLE ready=CreateEventW(nullptr,FALSE,FALSE,nullptr);
-    explicit Latest(size_t bytes):pixels(bytes){}
+    Latest(size_t stride,size_t h):pixels(stride*h),rowBytes(stride),rows(h){}
     ~Latest(){if(ready) CloseHandle(ready);}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid,void** out) override {
         if(!out) return E_POINTER;
@@ -67,9 +68,14 @@ public:
     ULONG STDMETHODCALLTYPE Release() override {ULONG n=--refs; if(!n) delete this; return n;}
     HRESULT STDMETHODCALLTYPE SampleCB(double,IMediaSample*) override {return E_NOTIMPL;}
     HRESULT STDMETHODCALLTYPE BufferCB(double,BYTE* data,long length) override {
-        if(!data || length<0 || size_t(length)!=pixels.size()) return S_OK;
+        if(!data || length<0 || size_t(length)<pixels.size()) return S_OK;
+        // A decoder may align each RGB scan line beyond the visible width.
+        // Copy visible pixels only and keep the Python buffer tightly packed.
+        const size_t pitch=size_t(length)%rows==0 ? size_t(length)/rows : rowBytes;
         std::lock_guard<std::mutex> guard(lock);
-        std::memcpy(pixels.data(),data,pixels.size());
+        if(pitch==rowBytes) std::memcpy(pixels.data(),data,pixels.size());
+        else for(size_t y=0;y<rows;++y)
+            std::memcpy(pixels.data()+y*rowBytes,data+y*pitch,rowBytes);
         SetEvent(ready);
         return S_OK;
     }
@@ -247,7 +253,7 @@ struct Source {
         clearType(output);
         if(!valid) return VFW_E_INVALIDMEDIATYPE;
         stride=w*3;
-        latest.Attach(new Latest(stride*h));
+        latest.Attach(new Latest(stride,h));
         if(!latest->ready) return E_FAIL;
         CHECK(filter->SetCallback(latest.Get(),1));
         CHECK(graph.As(&control));

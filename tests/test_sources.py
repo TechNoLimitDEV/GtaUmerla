@@ -49,3 +49,42 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(w.codec.currentData(),"native")
             w.show_studio()
             self.assertEqual(w.pages.currentIndex(),0)
+
+    def test_capture_to_visible_monitor(self):
+        import numpy as np
+        import time
+        app=main.QApplication.instance() or main.QApplication([])
+        source=usb.Input("USB HDMI","cam",[(cv2.CAP_DSHOW,0)])
+        class Card:
+            def __init__(self,*args): pass
+            def get(self,key): return 50 if key==cv2.CAP_PROP_FPS else 0
+            def isOpened(self): return True
+            def release(self): pass
+            def read(self):
+                time.sleep(.01)
+                return True,np.full((480,720,3),(73,116,205),np.uint8)
+        real_frames=usb.frames
+        def stream(*args,**kwargs):
+            return real_frames(*args,**kwargs,open_fn=Card)
+        with patch("usb_capture.discover",return_value=[source]),patch("main.detect_nvidia",return_value=[]), \
+                patch("usb_capture.frames",side_effect=stream):
+            w=main.MainWindow()
+            try:
+                w.show()
+                w.home.size_box.setCurrentIndex(w.input_mode.findData("driver"))
+                w.home.size_box.activated.emit(w.home.size_box.currentIndex())
+                self.assertFalse(w.codec.isEnabled())
+                w.home.connect_button.click()
+                end=time.monotonic()+5
+                while time.monotonic()<end and w.last_image is None:
+                    app.processEvents()
+                    time.sleep(.01)
+                self.assertIn("LIVE",w.status.text())
+                self.assertTrue(w.preview.isVisible())
+                self.assertEqual(w.preview.pixmap().toImage().pixelColor(10,10).getRgb()[:3],(205,116,73))
+                w.disconnect_capture()
+                self.assertIsNone(w.last_image)
+                w.input_mode.setCurrentIndex(0)
+                self.assertTrue(w.codec.isEnabled())
+            finally:
+                w.close()
