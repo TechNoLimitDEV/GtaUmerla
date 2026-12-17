@@ -1,42 +1,42 @@
-name: GPU compatibility report
-description: Report an NVIDIA GPU detection, driver or performance issue
+name: GPU compatibility report / Совместимость видеокарты
+description: Report an NVIDIA GPU detection, driver or performance issue / Сообщите о проблеме обнаружения NVIDIA, драйвера или производительности
 title: "[GPU] "
 labels: ["gpu-compatibility"]
 body:
   - type: input
     id: gpu
     attributes:
-      label: NVIDIA GPU model
+      label: "NVIDIA GPU model / Модель видеокарты NVIDIA"
     validations:
       required: true
   - type: input
     id: vram
     attributes:
-      label: VRAM capacity
+      label: "VRAM capacity / Объём видеопамяти"
     validations:
       required: true
   - type: input
     id: driver
     attributes:
-      label: NVIDIA driver version
+      label: "NVIDIA driver version / Версия драйвера NVIDIA"
     validations:
       required: true
   - type: input
     id: windows
     attributes:
-      label: Windows version
+      label: "Windows version / Версия Windows"
     validations:
       required: true
   - type: textarea
     id: issue
     attributes:
-      label: What is not working?
+      label: "What is not working? / Что не работает?"
     validations:
       required: true
   - type: checkboxes
     id: privacy
     attributes:
-      label: Privacy
+      label: "Privacy / Конфиденциальность"
       options:
-        - label: I removed usernames, serial numbers and other personal information.
+        - label: "EN: I removed usernames, serial numbers and other personal information. / RU: Я удалил имена пользователей, серийные номера и другие личные данные."
           required: true

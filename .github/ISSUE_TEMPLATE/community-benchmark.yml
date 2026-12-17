@@ -1,63 +1,63 @@
-name: Community benchmark
-description: Voluntarily share anonymized GtaUmerla performance results
+name: Community benchmark / Тест сообщества
+description: Voluntarily share anonymized GtaUmerla performance results / Добровольно поделитесь обезличенными результатами GtaUmerla
 title: "[BENCHMARK] "
 labels: ["benchmark", "community"]
 body:
   - type: markdown
     attributes:
-      value: "Submit only if you consent. Never include serial numbers, usernames, account IDs or private screenshots."
+      value: "EN: Submit only if you consent. Never include serial numbers, usernames, account IDs or private screenshots.\nRU: Отправляйте данные только добровольно. Не указывайте серийные номера, имена пользователей, ID аккаунтов и личные скриншоты."
   - type: input
     id: gpu
     attributes:
-      label: NVIDIA GPU model
+      label: "NVIDIA GPU model / Модель видеокарты NVIDIA"
       placeholder: "GeForce RTX 3050 4 GB"
     validations:
       required: true
   - type: input
     id: vram
     attributes:
-      label: VRAM
-      placeholder: "4 GB"
+      label: "VRAM / Видеопамять"
+      placeholder: "4 GB / 4 ГБ"
     validations:
       required: true
   - type: input
     id: driver
     attributes:
-      label: NVIDIA driver version
+      label: "NVIDIA driver version / Версия драйвера NVIDIA"
       placeholder: "e.g. 5xx.xx"
     validations:
       required: true
   - type: input
     id: capture
     attributes:
-      label: Capture card model
-      placeholder: "Brand and model"
+      label: "Capture card model / Модель карты захвата"
+      placeholder: "Brand and model / Марка и модель"
     validations:
       required: true
   - type: input
     id: input_mode
     attributes:
-      label: Input mode
+      label: "Input mode / Режим входа"
       placeholder: "1920x1080 @ 60 FPS"
     validations:
       required: true
   - type: input
     id: profile
     attributes:
-      label: GtaUmerla profile
+      label: "GtaUmerla profile / Профиль GtaUmerla"
       placeholder: "Natural / Night Drive / custom"
   - type: input
     id: app_fps
     attributes:
-      label: GtaUmerla capture/processing FPS
+      label: "GtaUmerla capture/processing FPS / FPS захвата и обработки"
       placeholder: "e.g. 59.8"
   - type: input
     id: frame_ms
     attributes:
-      label: Processing time (ms)
+      label: "Processing time (ms) / Время обработки (мс)"
       placeholder: "e.g. 8.4"
   - type: textarea
     id: notes
     attributes:
-      label: Notes
-      description: "Optional: temperatures, GPU utilization, stutters, effect settings."
+      label: "Notes / Комментарии"
+      description: "EN: Optional temperatures, GPU utilization, stutters and effect settings.\nRU: Необязательно: температуры, загрузка GPU, подтормаживания и настройки эффектов."
