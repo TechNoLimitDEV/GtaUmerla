@@ -129,3 +129,42 @@ jobs:
           prerelease: true
           make_latest: false
           files: dist/GtaUmerla.exe
+
+      - name: Refresh v0.4.0 studio build
+        if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && github.event.head_commit.message == 'Refresh v0.4.0 studio build') || github.event_name == 'workflow_dispatch')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v0.4.0
+          original=94fd216f564f0ebb1f3403eff804c7e179864ee4
+          test "$(git rev-parse HEAD^)" = 08217c3b0c3df9e164caf4d2e6cb1de7b6b7976f || exit 0
+          test "$(git rev-parse "$tag")" = "$original" || exit 0
+          test "$(tr -d '[:space:]' < VERSION)" = 0.4.0
+          api="repos/$GITHUB_REPOSITORY/releases"
+          release=$(gh api "$api/tags/$tag")
+          id=$(jq -er '.id' <<< "$release")
+          old=$(jq -er '.assets[] | select(.name=="GtaUmerla.exe" and .digest=="sha256:6051154fd7512e92ecbe33d8b71e76a2567bb0ed136207936665654c8208f13d") | .id' <<< "$release")
+          temp="studio-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.exe"
+          cp dist/GtaUmerla.exe "dist/$temp"
+          gh release upload "$tag" "dist/$temp"
+          digest=$(sha256sum dist/GtaUmerla.exe | cut -d' ' -f1)
+          new=$(gh api "$api/$id/assets" | jq -er --arg name "$temp" --arg hash "sha256:$digest" '.[] | select(.name==$name and .digest==$hash) | .id')
+          rename_asset() {
+            gh api -X PATCH "$api/assets/$1" -f name="$2" --silent
+          }
+          rename_asset "$old" GtaUmerla-legacy-94fd216.exe
+          if ! rename_asset "$new" GtaUmerla.exe; then
+            rename_asset "$old" GtaUmerla.exe
+            exit 1
+          fi
+          if ! git push --force-with-lease="refs/tags/$tag:$original" origin "HEAD:refs/tags/$tag"; then
+            rename_asset "$new" "$temp"
+            rename_asset "$old" GtaUmerla.exe
+            exit 1
+          fi
+          jq -r '.body' <<< "$release" > notes.md
+          printf '\n\n**Studio UI** · Persistent preview, tabbed controls and signal recovery.\n\n**Обновление интерфейса** · Закреплённый предпросмотр, вкладки и восстановление сигнала. Скачайте GtaUmerla.exe. Файл legacy оставлен для отката.\n\nSHA-256 · %s\n' "$digest" >> notes.md
+          gh release edit "$tag" --notes-file notes.md
+          gh api "$api/$id/assets" | jq -e --arg hash "sha256:$digest" '.[] | select(.name=="GtaUmerla.exe" and .digest==$hash)'
