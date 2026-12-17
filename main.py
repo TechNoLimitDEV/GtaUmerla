@@ -229,7 +229,7 @@ OBJECTIVE_WORDS=re.compile(
 )
 
 def summarize_hud_text(raw_text):
-    lines=[re.sub(r"\\s+"," ",x).strip(" -_|:") for x in (raw_text or "").splitlines()]
+    lines=[re.sub(r"\s+"," ",x).strip(" -_|:") for x in (raw_text or "").splitlines()]
     lines=[x for x in lines if len(x)>=3]
     unique=[]
     seen=set()
@@ -242,8 +242,8 @@ def summarize_hud_text(raw_text):
         return "SMART HUD · текст пока не распознан"
     objectives=[x for x in unique if OBJECTIVE_WORDS.search(x)]
     if objectives:
-        return "ВОЗМОЖНАЯ ЦЕЛЬ (OCR)\\n"+"\\n".join("• "+x for x in objectives[:4])
-    return "ТЕКСТ НА ЭКРАНЕ (OCR)\\n"+"\\n".join("• "+x for x in unique[:4])
+        return "ВОЗМОЖНАЯ ЦЕЛЬ (OCR)\\n"+"\n".join("• "+x for x in objectives[:4])
+    return "ТЕКСТ НА ЭКРАНЕ (OCR)\\n"+"\n".join("• "+x for x in unique[:4])
 
 
 class SmartHUDWorker(QThread):
@@ -275,7 +275,7 @@ class SmartHUDWorker(QThread):
                 continue
             exe=self.tesseract_path or shutil.which("tesseract")
             if not exe:
-                for candidate in (r"C:\\Program Files\\Tesseract-OCR\\tesseract.exe",r"C:\\Program Files (x86)\\Tesseract-OCR\\tesseract.exe"):
+                for candidate in (r"C:\Program Files\\Tesseract-OCR\\tesseract.exe",r"C:\Program Files (x86)\\Tesseract-OCR\\tesseract.exe"):
                     if Path(candidate).exists():
                         exe=candidate
                         break
