@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPush
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
-APP_VERSION = "0.5.2 BETA"
+APP_VERSION = "0.5.3 BETA"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GtaUmerla"
 APP_DIR.mkdir(parents=True, exist_ok=True)
 CUDA_RUNTIME_DIR = APP_DIR / "cuda_runtime_v14"
@@ -705,16 +705,18 @@ class CaptureWorker(QThread):
         super().__init__()
         self.index=index
         self.input_mode="auto"
+        self.codec="auto"
+        self.frame_pending=threading.Event()
         self.stop_event=threading.Event()
         self.lock=threading.Lock()
         self.opts=dict(PROFILES["Natural"])
-        self.mode="Processed"
+        self.mode="Original"
         self.low_latency=low_latency
         self.auto_optimize=auto_optimize
         self.hud_worker=hud_worker
         self.rng=np.random.default_rng()
         self.proc=psutil.Process(os.getpid())
-        self.engine=NvidiaPerformanceEngine()
+        self.engine=None
         self.adaptive=AdaptiveQualityController()
     def configure(self,opts,mode,low_latency,auto_optimize=None):
         with self.lock:
@@ -734,7 +736,6 @@ class CaptureWorker(QThread):
                 self.status.emit(str(exc)[:180],False)
 
     def capture(self):
-        detail_table()
         n=0
         over=0
         cuda_frames=0
@@ -747,7 +748,7 @@ class CaptureWorker(QThread):
             if message!=last_info:
                 self.status.emit(message,True)
                 last_info=message
-        stream=usb_capture.frames(self.index,self.input_mode,self.stop_event,report)
+        stream=usb_capture.frames(self.index,self.input_mode,self.stop_event,report,codec=self.codec)
         for original,source_fps,backend,dark in stream:
             if not dark:
                 report(f"{backend}  ·  {original.shape[1]} × {original.shape[0]}  ·  {source_fps:g} FPS")
@@ -768,13 +769,19 @@ class CaptureWorker(QThread):
             target_ms=1000.0/max(opts.get("target") or source_fps,1)
             effective=self.adaptive.apply(opts) if auto else opts
             start=time.perf_counter()
-            processed=self.engine.process(original,effective,self.rng)
+            if mode=="Original":
+                effective["neural"]=0
+                processed=original
+            else:
+                if self.engine is None:
+                    self.engine=NvidiaPerformanceEngine()
+                processed=self.engine.process(original,effective,self.rng)
             elapsed=(time.perf_counter()-start)*1000
             frame_times.append(elapsed)
             self.adaptive.observe(elapsed,target_ms,auto)
             if elapsed>target_ms:
                 over+=1
-            if self.engine.last_used_cuda:
+            if mode!="Original" and self.engine.last_used_cuda:
                 cuda_frames+=1
             hud=self.hud_worker
             if hud and time.perf_counter()-last_hud>=.65:
@@ -789,10 +796,12 @@ class CaptureWorker(QThread):
                 cv2.line(display,(cut,0),(cut,h-1),(190,255,80),2)
             else:
                 display=processed
-            rgb=cv2.cvtColor(display,cv2.COLOR_BGR2RGB)
-            q=QImage(rgb.data,rgb.shape[1],rgb.shape[0],int(rgb.strides[0]),QImage.Format_RGB888).copy()
-            self.frame.emit(q)
-            n+=1
+            if not self.frame_pending.is_set():
+                display=np.ascontiguousarray(display)
+                q=QImage(display.data,w,h,int(display.strides[0]),QImage.Format_BGR888).copy()
+                self.frame_pending.set()
+                self.frame.emit(q)
+                n+=1
             now=time.perf_counter()
             if now-t0>=1:
                 try:
@@ -804,7 +813,7 @@ class CaptureWorker(QThread):
                 g=gpu[0] if gpu else {}
                 avg=float(np.mean(frame_times)) if frame_times else elapsed
                 p95=float(np.percentile(frame_times,95)) if frame_times else elapsed
-                cuda_state="ACTIVE / АКТИВНО" if cuda_frames else ("AVAILABLE / ДОСТУПНО" if self.engine.cuda_available else "OFF / ВЫКЛ")
+                cuda_state="ACTIVE / АКТИВНО" if cuda_frames else ("AVAILABLE / ДОСТУПНО" if self.engine and self.engine.cuda_available else "OFF / ВЫКЛ")
                 self.metrics.emit({
                     "samples":list(frame_times),
                     "budget":target_ms,
@@ -818,7 +827,7 @@ class CaptureWorker(QThread):
                     "gpu":f"{g['gpu']}%" if g.get("gpu") is not None else "—",
                     "temp":f"{g['temp']} °C" if g.get("temp") is not None else "—",
                     "vram":f"{g.get('used_mb',0)/1024:.1f}/{g.get('vram_mb',0)/1024:.1f} GB" if g.get("vram_mb") else "—",
-                    "backend":self.engine.backend_name,
+                    "backend":"Original" if mode=="Original" else self.engine.backend_name,
                     "cuda":cuda_state,
                     "quality":f"L{self.adaptive.level if auto else 0} · {'AUTO / АВТО' if auto else 'MANUAL / ВРУЧНУЮ'}"
                 })
@@ -1085,7 +1094,7 @@ class Fullscreen(QMainWindow):
         self.overlay=Telemetry(self.label)
         self.setCentralWidget(self.label)
     def show_frame(self,pix):
-        self.label.setPixmap(pix.scaled(self.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        self.label.setPixmap(pix.scaled(self.size(),Qt.KeepAspectRatio,Qt.FastTransformation))
         self.hud_overlay.raise_()
     def set_hud_text(self,text):
         self.hud_overlay.setText(text[:500])
@@ -1110,7 +1119,7 @@ class MainWindow(QMainWindow):
         self.worker=None
         self.hud_worker=None
         self.low_latency=False
-        self.mode="Processed"
+        self.mode="Original"
         self.gpus=detect_nvidia()
         self.gpu=self.gpus[0] if self.gpus else {}
         settings=read_json(SETTINGS_FILE,{})
@@ -1190,10 +1199,16 @@ class MainWindow(QMainWindow):
         self.status = label(heading, "●  OFFLINE","signal")
         self.input_mode=QComboBox()
         self.input_mode.setAccessibleName(local("Input format","Формат захвата"))
-        self.input_mode.addItem(local("Auto","Авто"),"auto")
-        for fmt in ("720p30","1080p30","1080p60"):
+        self.input_mode.addItem("1080p 60 → 30","auto")
+        for fmt in ("1080p60","1080p30","720p60","720p30"):
             self.input_mode.addItem(fmt,fmt)
         heading.addWidget(self.input_mode)
+        self.codec=QComboBox()
+        self.codec.addItem(local("Auto","Авто"),"auto")
+        for name,key in (("FFmpeg","ffmpeg"),("MJPEG","MJPG"),("YUY2","YUY2"),("NV12","NV12")):
+            self.codec.addItem(name,key)
+        self.codec.setToolTip(local("Capture backend or USB format","Способ захвата или формат USB"))
+        heading.addWidget(self.codec)
         heading.addStretch()
         self.latency = action(heading, local("Low latency","Низкая задержка"), self.toggle_latency)
         self.latency.setCheckable(True)
@@ -1286,7 +1301,7 @@ class MainWindow(QMainWindow):
         self.rows["neural"]=SliderRow("neural",local("Denoise + detail","Шум и детали"),0,100,55)
         self.rows["neural"].changed.connect(self.push)
         neural.addWidget(self.rows["neural"])
-        self.ai_state=label(neural,local("Ready · 0% disables the filter","Готово · 0% отключает фильтр"))
+        self.ai_state=label(neural,local("Original · effects off","Оригинал · эффекты выключены"))
         self.ai_state.setToolTip(local("Auto quality can suspend the filter at L2","При нагрузке L2 автоматика отключает фильтр"))
         sh = card(effects,local("Shader presets","Пресеты шейдеров"))
         self.shader = QComboBox()
@@ -1342,7 +1357,7 @@ class MainWindow(QMainWindow):
 
         hc = card(hud,local("Mission text","Текст заданий"))
         self.hud_enabled = QCheckBox(local("Enable Smart HUD","Включить Smart HUD"))
-        self.hud_enabled.setChecked(True)
+        self.hud_enabled.setChecked(self.translate_enabled_at_start())
         self.hud_enabled.toggled.connect(self.toggle_hud)
         hc.addWidget(self.hud_enabled)
         label(hc,local("Recognition language","Язык распознавания"))
@@ -1603,6 +1618,8 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning():
             self.worker.configure(dict(self.options(),target=self.frame_target.currentData()),self.mode,self.low_latency,self.auto_optimize.isChecked())
     def save_language_choice(self,enabled):
+        if enabled:
+            self.hud_enabled.setChecked(True)
         settings=read_json(SETTINGS_FILE,{})
         settings["translate"]=enabled
         try:
@@ -1693,7 +1710,13 @@ class MainWindow(QMainWindow):
             self.hud_text_label.setText("—")
             if self.fullscreen:
                 self.fullscreen.hud_overlay.hide()
-    def set_mode(self,m): self.mode=m; self.push()
+    def set_mode(self,m):
+        self.mode=m
+        self.ai_state.setText(local("Original · effects off","Оригинал · эффекты выключены") if m=="Original" else local("Effects enabled","Обработка включена"))
+        self.push()
+    def translate_enabled_at_start(self):
+        return (APP_DIR/MODEL/"model/model.bin").is_file() and read_json(SETTINGS_FILE,{}).get("translate",False)
+
     def refresh_devices(self):
         previous=self.device.currentData()
         self.device.clear()
@@ -1715,7 +1738,7 @@ class MainWindow(QMainWindow):
             self.device.setCurrentIndex(0)
         self.connect_button.setEnabled(bool(sources))
         self.source_info.setText(local("Select the USB capture card. Start with Auto.",
-            "Выберите USB-карту захвата. Начните с режима «Авто».") if sources else
+            "USB · 1920 × 1080 · 60 → 30 FPS") if sources else
             local("Connect a USB capture card and click Refresh.",
                   "Подключите карту к USB 3.0 и нажмите «Обновить»."))
 
@@ -1739,6 +1762,7 @@ class MainWindow(QMainWindow):
         self.worker=CaptureWorker(selected_now,self.low_latency,self.auto_optimize.isChecked(),self.hud_worker)
         self.worker.configure(dict(self.options(),target=self.frame_target.currentData()),self.mode,self.low_latency,self.auto_optimize.isChecked())
         self.worker.input_mode=self.input_mode.currentData()
+        self.worker.codec=self.codec.currentData()
         self.worker.frame.connect(self.show_frame)
         self.worker.status.connect(self.set_status)
         self.worker.metrics.connect(self.update_metrics)
@@ -1747,6 +1771,7 @@ class MainWindow(QMainWindow):
         self.device.setEnabled(False)
         self.rescan.setEnabled(False)
         self.input_mode.setEnabled(False)
+        self.codec.setEnabled(False)
         self.connect_button.setEnabled(False)
         self.stop_button.setEnabled(True)
     def disconnect_capture(self):
@@ -1759,6 +1784,7 @@ class MainWindow(QMainWindow):
         self.device.setEnabled(True)
         self.rescan.setEnabled(True)
         self.input_mode.setEnabled(True)
+        self.codec.setEnabled(True)
         self.source_info.setText(local("Select a video input","Выберите источник видео"))
         self.connect_button.setEnabled(bool(self.device.count()))
         self.stop_button.setEnabled(False)
@@ -1778,7 +1804,7 @@ class MainWindow(QMainWindow):
         self.last_metrics = {}
         self.strip_graph.set_data([],16.67)
         self.chart.set_data([],16.67)
-        self.ai_state.setText(local("Ready","Готово"))
+        self.ai_state.setText(local("Original · effects off","Оригинал · эффекты выключены") if self.mode=="Original" else local("Ready","Готово"))
         self.refresh_overlay()
         for metric in self.metric_labels.values():
             metric.setText("—")
@@ -1791,6 +1817,10 @@ class MainWindow(QMainWindow):
         if self.worker is None or self.sender() != self.worker:
             return
         if ok:
+            if "×" not in s or "→" in s:
+                if self.signal_timeout.isActive():
+                    self.reset_monitor()
+                self.status.setText(local("Trying","Поиск"))
             if s=="black":
                 self.source_info.setText(local("Black video. Check HDMI IN, the console and capture format.",
                     "Чёрный кадр. Проверьте HDMI IN, сигнал консоли и формат захвата."))
@@ -1801,7 +1831,7 @@ class MainWindow(QMainWindow):
         if s=="no-video":
             self.source_info.setText(local(
                 "No video. Close OBS and Camera, allow desktop camera access, check HDMI IN and PS5 HDCP. Try 720p30 on USB 3.0.",
-                "Нет видео. Закройте OBS и «Камеру», проверьте доступ к камере в Windows, HDMI IN и HDCP на PS5. Попробуйте USB 3.0 и 720p30."))
+                "Нет сигнала. Закройте OBS и «Камеру». Попробуйте 1080p30 с MJPEG или YUY2."))
         else:
             self.source_info.setText(local("Capture error","Ошибка захвата")+" · "+s)
 
@@ -1812,10 +1842,11 @@ class MainWindow(QMainWindow):
             self.status.setStyleSheet("color:#75eed3;font-weight:700")
         self.signal_timeout.start(2500)
         self.status.setText("●  LIVE")
+        self.worker.frame_pending.clear()
         self.last_image=q
         if not self.snap.isEnabled():self.snap.setEnabled(True)
         pix=QPixmap.fromImage(q)
-        self.preview.setPixmap(pix.scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        self.preview.setPixmap(pix.scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.FastTransformation))
         if self.fullscreen and self.fullscreen.isVisible():
             self.fullscreen.show_frame(pix)
 
@@ -1836,7 +1867,7 @@ class MainWindow(QMainWindow):
         if "samples" in m:
             self.chart.set_data(m["samples"],m["budget"])
             self.strip_graph.set_data(m["samples"],m["budget"])
-            self.ai_state.setText(f"Neural  {m['neural']}%   ·   "+m["quality"].split(" / ")[0])
+            self.ai_state.setText(local("Original · effects off","Оригинал · эффекты выключены") if m["backend"]=="Original" else f"Neural  {m['neural']}%   ·   "+m["quality"].split(" / ")[0])
         for k,v in m.items():
             if k in self.metric_labels:self.metric_labels[k].setText(str(v))
         if "cuda" in m:
@@ -1933,6 +1964,8 @@ def run_self_test():
         import ctranslate2, sentencepiece, pynvml
         if sys.platform=="win32":
             from cv2_enumerate_cameras.windows_backend import cameras_generator
+            import av
+            assert "dshow" in av.formats_available
         assert ctranslate2.Translator and sentencepiece.SentencePieceProcessor
         detail_table()
         stage="UI component validation"
@@ -1972,7 +2005,7 @@ def run_self_test():
 
 def main():
     app=QApplication(sys.argv); app.setStyle("Fusion")
-    splash=QLabel("GtaUmerla  ·  0.5.2 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
+    splash=QLabel("GtaUmerla  ·  0.5.3 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
     splash.setWindowFlags(Qt.SplashScreen|Qt.FramelessWindowHint); splash.setAlignment(Qt.AlignCenter)
     splash.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10152d,stop:0.55 #20213a,stop:1 #101d29);color:#75eed3;font:bold 22px 'Segoe UI';padding:48px;border:2px solid #d677ce;border-radius:18px")
     splash.show(); app.processEvents(); win=MainWindow()

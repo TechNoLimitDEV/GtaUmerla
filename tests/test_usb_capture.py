@@ -31,6 +31,7 @@ class USBTests(unittest.TestCase):
                         self.first=api==cv2.CAP_DSHOW
                     def isOpened(self):
                         return not (self.first and failure=="closed")
+                    def set(self,*args): return True
                     def get(self,key):
                         return 30
                     def read(self):
@@ -40,8 +41,8 @@ class USBTests(unittest.TestCase):
                                 time.sleep(.5)
                             if failure=="empty":
                                 return False,None
-                            return True,np.zeros((80,100,3),np.uint8)
-                        return True,np.full((80,100,3),100,np.uint8)
+                            return True,np.zeros((1080,1920,3),np.uint8)
+                        return True,np.full((1080,1920,3),100,np.uint8)
                     def release(self):
                         pass
                 source=Input("USB","usb",[(cv2.CAP_DSHOW,1),(cv2.CAP_MSMF,0)])
@@ -49,7 +50,41 @@ class USBTests(unittest.TestCase):
                 try:
                     image,rate,backend,dark=next(stream)
                     self.assertFalse(dark)
-                    self.assertEqual(backend,"Media Foundation")
+                    self.assertTrue(backend.startswith("Media Foundation"))
                     self.assertEqual(calls,[(1,cv2.CAP_DSHOW),(0,cv2.CAP_MSMF)])
                 finally:
                     stream.close()
+
+    def test_black_with_sync_line(self):
+        from usb_capture import blank
+        frame=np.zeros((1080,1920,3),np.uint8)
+        frame[:6]=255
+        self.assertTrue(blank(frame))
+        frame[300:800,400:1100]=125
+        self.assertFalse(blank(frame))
+
+    def test_1080p_fallback_rejects_vga(self):
+        attempts=[]
+        class Driver:
+            def __init__(self,index,api):
+                self.fps=0
+            def set(self,key,value):
+                if key==cv2.CAP_PROP_FPS:
+                    self.fps=value
+                    attempts.append(value)
+            def isOpened(self):return True
+            def get(self,key):return self.fps
+            def release(self):pass
+            def read(self):
+                time.sleep(.004)
+                shape=(480,640,3) if self.fps==60 else (1080,1920,3)
+                return True,np.full(shape,100,np.uint8)
+        source=Input("USB3 Video","usb",[(cv2.CAP_DSHOW,1)])
+        stream=frames(source,"auto",threading.Event(),lambda s:None,Driver,1)
+        try:
+            image,fps,_,_=next(stream)
+            self.assertEqual(image.shape[:2],(1080,1920))
+            self.assertEqual(fps,30)
+            self.assertEqual(attempts[0],60)
+        finally:
+            stream.close()
