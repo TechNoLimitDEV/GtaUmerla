@@ -122,3 +122,56 @@ class USBTests(unittest.TestCase):
             self.assertEqual(dll.params,("USB3 Video",1,1920,1080,60,int.from_bytes(b"YUY2","little")))
             source.release()
             self.assertTrue(dll.closed)
+
+    def test_negotiated_hd_and_dark_transitions(self):
+        dark=threading.Event()
+        class Card:
+            def __init__(self,*args): pass
+            def isOpened(self): return True
+            def get(self,key): return 50 if key==cv2.CAP_PROP_FPS else 0
+            def set(self,*args): return False
+            def release(self): pass
+            def read(self):
+                time.sleep(.005)
+                return True,np.full((900,1600,3),0 if dark.is_set() else 90,np.uint8)
+        source=Input("HDMI","key",[(cv2.CAP_DSHOW,0)])
+        stream=frames(source,"auto",threading.Event(),lambda _:None,Card,.3)
+        try:
+            frame,rate,_,_=next(stream)
+            self.assertEqual(frame.shape,(900,1600,3))
+            self.assertEqual(rate,50)
+            dark.set()
+            self.assertTrue(any(next(stream)[3] for _ in range(4)))
+            dark.clear()
+            self.assertTrue(any(not next(stream)[3] for _ in range(4)))
+        finally:
+            stream.close()
+
+    def test_driver_default_no_forced_properties(self):
+        class Card:
+            def __init__(self,*args): self.forced=False
+            def isOpened(self): return True
+            def get(self,key): return 25 if key==cv2.CAP_PROP_FPS else 0
+            def set(self,*args): self.forced=True
+            def release(self): pass
+            def read(self):
+                if self.forced: raise OSError("Driver rejected configuration")
+                time.sleep(.005)
+                return True,np.full((720,1280,2),128,np.uint8)
+        source=Input("USB","key",[(cv2.CAP_DSHOW,0)])
+        for mode in ("auto","driver"):
+            with self.subTest(mode=mode):
+                stream=frames(source,mode,threading.Event(),lambda _:None,Card,.35)
+                try:
+                    frame,rate,_,_=next(stream)
+                    self.assertEqual(frame.shape,(720,1280,3))
+                    self.assertEqual(rate,25)
+                finally:
+                    stream.close()
+
+    def test_raw_usb_formats(self):
+        from usb_capture import bgr_frame
+        nv12=np.full((540,640),128,np.uint8)
+        self.assertEqual(bgr_frame(nv12,"NV12",360).shape,(360,640,3))
+        _,jpeg=cv2.imencode(".jpg",np.full((360,640,3),90,np.uint8))
+        self.assertEqual(bgr_frame(jpeg.reshape(1,-1),"MJPG",360).shape,(360,640,3))

@@ -1,5 +1,11 @@
 # Changelog / История изменений
 
+## 0.8.0 — 2026-12-18
+
+- Исправлен отбор кадров при согласовании формата USB. Добавлен режим «Как у карты». При затемнении сцены студия сохраняет подключение.
+- Обновлены экран запуска, рабочая область, лаунчер и панель «Кадры».
+- Добавлен экспериментальный вывод через Streamline, DLSS FG и Reflex. Опциональный MFG-Unlocker 1.7.3 загружается только в окне вывода.
+
 ## 0.4.0 BETA — 2026-12-17
 - Rebuilt the desktop interface around the selected neon Miami concept: sidebar, live preview, Smart HUD, shader cards, GPU panel and live metrics. / Полностью переработан интерфейс по выбранному неоновому концепту: боковая панель, предпросмотр, Smart HUD, карточки шейдеров, GPU-панель и метрики.
 - Added an original GtaUmerla app icon and startup identity. / Добавлена оригинальная иконка GtaUmerla и обновлённая заставка.

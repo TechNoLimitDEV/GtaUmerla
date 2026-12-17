@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QMainWindow, QWidget, QLab
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
-APP_VERSION = "0.8.0 BETA"
+APP_VERSION = "0.8.0"
 PORTABLE = getattr(sys,"frozen",False) and Path(sys.executable).with_name("portable.txt").is_file()
 if PORTABLE:
     APP_DIR=Path(sys.executable).parent/"Data"
@@ -1380,6 +1380,8 @@ class MainWindow(QMainWindow):
         self.input_mode.view().setMinimumWidth(265)
         for fmt in ("1080p60","1080p30","720p60","720p30"):
             self.input_mode.addItem(fmt,fmt)
+        self.input_mode.addItem(local("Driver default","Как у карты"),"driver")
+        self.input_mode.currentTextChanged.connect(self.input_mode.setToolTip)
         heading.addWidget(self.input_mode)
         self.codec=QComboBox()
         self.codec.addItem(local("Auto","Авто"),"auto")
@@ -1758,10 +1760,16 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentIndex(0)
 
     def sync_codec(self):
-        custom=isinstance(self.input_mode.currentData(),tuple)
-        if custom:
-            self.codec.setCurrentIndex(self.codec.findData("native"))
-        self.codec.setEnabled(not self.worker and not custom)
+        mode=self.input_mode.currentData()
+        custom=isinstance(mode,tuple)
+        if custom or mode=="driver":
+            if self.codec.isEnabled():
+                self.previous_codec=self.codec.currentIndex()
+            self.codec.setCurrentIndex(self.codec.findData("native" if custom else "auto"))
+        elif hasattr(self,"previous_codec"):
+            self.codec.setCurrentIndex(self.previous_codec)
+            del self.previous_codec
+        self.codec.setEnabled(not self.worker and not custom and mode!="driver")
 
     def reset_card_mode(self):
         source=self.device.currentData()
@@ -2328,8 +2336,8 @@ class MainWindow(QMainWindow):
         self.disconnect_capture()
         if s=="no-video":
             self.source_info.setText(local(
-                "No video. Close OBS and Camera, allow desktop camera access, check HDMI IN and PS5 HDCP. Try 720p30 on USB 3.0.",
-                "Нет сигнала. Закройте OBS и «Камеру». Попробуйте 1080p30 с MJPEG или YUY2."))
+                "No video. Close OBS and Camera, try Driver default and check HDMI IN.",
+                "Нет сигнала. Закройте OBS и «Камеру». Выберите «Как у карты» и проверьте HDMI IN."))
         else:
             self.source_info.setText(local("Capture error","Ошибка захвата")+" · "+s)
 
@@ -2479,11 +2487,11 @@ class MainWindow(QMainWindow):
         self.presenter.start()
 
     def rtx_report(self,text):
-        if self.sender() is self.presenter:
+        if self.presenter and self.sender() is self.presenter:
             self.rtx_status.setText(text)
 
     def rtx_finished(self):
-        if self.sender() is self.presenter:
+        if self.presenter and self.sender() is self.presenter:
             self.rtx_error=self.presenter.error
             self.presenter=None
             self.refresh_rtx()

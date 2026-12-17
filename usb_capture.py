@@ -99,11 +99,12 @@ class NativeVideo:
     def __init__(self,device,fmt):
         import av
         w,h,fps=fmt
-        options={"video_size":f"{w}x{h}","framerate":str(fps),
-                 "video_device_number":str(device.ordinal),"rtbufsize":"32M"}
+        options={"video_device_number":str(device.ordinal),"rtbufsize":"64M"}
+        if w:
+            options.update(video_size=f"{w}x{h}",framerate=str(fps))
         self.container=av.open("video="+device.name,format="dshow",options=options,timeout=(4.,3.))
         self.frames=self.container.decode(video=0)
-        self.rate=fps
+        self.rate=float(self.container.streams.video[0].average_rate or fps or 30)
 
     def isOpened(self):
         return True
@@ -124,11 +125,25 @@ def profiles(device,mode,route):
         w,h,code,interval=mode
         yield (w,h,-interval),-2,0,code
         return
+    if mode=="driver":
+        yield from driver_profiles(device)
+        return
     formats_to_try=MODES[mode]
     if mode=="auto" and route=="auto":
         formats_to_try=formats_to_try+MODES["720p60"]+MODES["720p30"]
-        if any(api==cv2.CAP_DSHOW for api,_ in device.routes):
-            for fmt in formats_to_try:
+        native=any(api==cv2.CAP_DSHOW for api,_ in device.routes)
+        if native:
+            for fmt in formats_to_try[:2]:
+                yield fmt,-2,0,None
+        # Give indexed inputs one full-HD attempt before accepting their defaults.
+        for api,index in device.routes:
+            if index is not None:
+                yield formats_to_try[0],api,index,"MJPG"
+        # Some UVC drivers only start if their negotiated media type is left alone.
+        # Try these routes before spending the timeout on forced codecs.
+        yield from driver_profiles(device)
+        if native:
+            for fmt in formats_to_try[2:]:
                 yield fmt,-2,0,None
     for fmt in formats_to_try:
         if any(api==cv2.CAP_DSHOW for api,_ in device.routes):
@@ -144,9 +159,44 @@ def profiles(device,mode,route):
             continue
         formats=("MJPG","YUY2",None) if route=="auto" else (route,)
         for fourcc in formats:
+            if route=="auto" and mode=="auto" and fmt==formats_to_try[0] and fourcc=="MJPG":
+                continue
             for api,index in device.routes:
                 if index is not None:
                     yield fmt,api,index,fourcc
+
+
+def driver_profiles(device):
+    for api,index in device.routes:
+        if index is not None:
+            yield (0,0,0),api,index,None
+    if any(api==cv2.CAP_DSHOW for api,_ in device.routes):
+        yield (0,0,0),-1,0,None
+
+
+def bgr_frame(image, fourcc, height):
+    """OpenCV backends may deliver raw UVC data even with RGB conversion on."""
+    if image.dtype!=np.uint8:
+        raise ValueError("Unsupported sample type")
+    if image.ndim==2 and image.shape[0]==1:
+        decoded=cv2.imdecode(image,cv2.IMREAD_COLOR)
+        if decoded is None:
+            raise ValueError("Invalid MJPEG frame")
+        return decoded
+    if image.ndim==2:
+        if fourcc=="NV12" and height and image.shape[0]==height*3//2:
+            return cv2.cvtColor(image,cv2.COLOR_YUV2BGR_NV12)
+        return cv2.cvtColor(image,cv2.COLOR_GRAY2BGR)
+    if image.ndim!=3:
+        raise ValueError("Invalid capture sample")
+    if image.shape[2]==4:
+        return cv2.cvtColor(image,cv2.COLOR_BGRA2BGR)
+    if image.shape[2]==2:
+        conversion=cv2.COLOR_YUV2BGR_UYVY if fourcc=="UYVY" else cv2.COLOR_YUV2BGR_YUY2
+        return cv2.cvtColor(image,conversion)
+    if image.shape[2]!=3:
+        raise ValueError("Unsupported channel count")
+    return image
 
 
 def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
@@ -164,8 +214,11 @@ def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
             continue
         backend={-2:"DirectShow Native",-1:"FFmpeg",cv2.CAP_DSHOW:"DirectShow",cv2.CAP_MSMF:"Media Foundation"}[api]
         label=directshow.format_name(fourcc) if isinstance(fourcc,int) else fourcc
-        fps_label=fmt[2] if fmt[2]>0 else round(-10_000_000/fmt[2],2)
-        profile=f"{label or 'UVC'} {fmt[1]}p{fps_label}"
+        if fmt[2]:
+            fps_label=fmt[2] if fmt[2]>0 else round(-10_000_000/fmt[2],2)
+            profile=f"{label or 'UVC'} {fmt[1]}p{fps_label}"
+        else:
+            profile="Driver default"
         progress(backend+" · "+profile)
         inbox=queue.Queue(maxsize=1)
         cancelled=threading.Event()
@@ -181,7 +234,7 @@ def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
                     cap=open_fn(index,api)
                 if abort.is_set() or not cap.isOpened():
                     return
-                if api>=0:
+                if api>=0 and fmt[0]:
                     width,height,fps=fmt
                     if fourcc:
                         cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*fourcc))
@@ -190,6 +243,13 @@ def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
                     cap.set(cv2.CAP_PROP_FPS,fps)
                     if fourcc and api==cv2.CAP_DSHOW:
                         cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*fourcc))
+                actual=fourcc
+                height=fmt[1]
+                if api>=0:
+                    code=cap.get(cv2.CAP_PROP_FOURCC)
+                    if code and 0<code<2**32:
+                        actual=directshow.format_name(int(code))
+                    height=int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or height)
                 rate=cap.get(cv2.CAP_PROP_FPS)
                 rate=rate if rate and 1<=rate<=240 else 30
                 while not abort.is_set() and not stop.is_set():
@@ -197,10 +257,7 @@ def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
                     if not ok or image is None or not image.size:
                         abort.wait(.03)
                         continue
-                    if image.ndim==2:
-                        image=cv2.cvtColor(image,cv2.COLOR_GRAY2BGR)
-                    elif image.shape[2]==4:
-                        image=cv2.cvtColor(image,cv2.COLOR_BGRA2BGR)
+                    image=bgr_frame(image,actual,height)
                     if box.full():
                         try:
                             box.get_nowait()
@@ -216,8 +273,7 @@ def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
         reader=threading.Thread(target=pump,daemon=True)
         reader.start()
         seen=False
-        good=bad=0
-        first=None
+        bad=0
         black_since=None
         deadline=time.monotonic()+timeout
         try:
@@ -230,40 +286,27 @@ def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
                     continue
                 now=time.monotonic()
                 h,w=image.shape[:2]
-                if (w,h)!=fmt[:2]:
+                # Preserve exact manual requests. In Auto, a working HD feed is
+                # preferable to cycling through every nominal resolution.
+                negotiated=mode=="driver" or (mode=="auto" and w>=1280 and h>=720)
+                if not negotiated and (w,h)!=fmt[:2]:
                     bad+=1
                     if bad>=3:
                         progress(f"{profile} → {w}×{h}")
                         break
                     continue
-                if blank(image):
-                    good=0
-                    first=None
+                dark=blank(image)
+                if dark and not seen:
                     if black_since is None:
                         black_since=now
-                    if now-black_since>(4 if seen else .8):
+                    if now-black_since>.8:
                         progress("black")
                         break
                     continue
-                black_since=None
-                if not seen:
-                    if first is None:
-                        first=now
-                    good+=1
-                    if good<3:
-                        continue
-                    if now-first>.65:
-                        break
-                    seen=True
-                    window_start=now
-                    count=0
-                count+=1
-                if now-window_start>2:
-                    if count<=4:
-                        break
-                    window_start=now
-                    count=0
-                yield image,rate,backend+(" · "+label if label else ""),False
+                # Once connected, fades to black and loading screens are valid
+                # video. Only a real read timeout should tear the route down.
+                seen=True
+                yield image,rate,backend+(" · "+label if label else ""),dark
                 deadline=time.monotonic()+timeout
                 started=time.monotonic()
         finally:

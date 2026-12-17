@@ -13,7 +13,7 @@
 
 </div>
 
-## Miami Studio 0.8.0 BETA
+## Miami Studio 0.8.0
 
 ![Orbit, Sunset и Boreal](assets/themes.jpg)
 
@@ -21,7 +21,7 @@
 
 **Карта захвата.** Закройте программы, которые используют карту. Нажмите «Обновить». Поиск использует DirectShow и Media Foundation, включая независимый опрос устройств через системный перечислитель DirectShow. При необходимости выберите «По имени» и введите точное имя устройства из OBS или Streamlabs. «Режимы карты» запрашивает у драйвера разрешения, пиксельные форматы и интервалы кадров. Частоты из диапазона драйвера могут потребовать ручной проверки. Доступность устройства и поддержка декодирования зависят от драйвера. Специализированные SDK карт не включены.
 
-В автоматическом режиме DirectShow пробует 1080p60/30 и 720p60/30. В ручном режиме можно выбрать вход до 3840×2160 при доступном RGB24-преобразовании. Кадры для обработки уменьшаются до 1920×1080. Частоты выше 60 FPS не предлагаются.
+В автоматическом режиме студия пробует 1080p60/30, формат драйвера и 720p60/30. При другом согласованном формате от 1280×720 студия сохраняет видеопоток. Режим **Как у карты** открывает источник без запроса разрешения, частоты и кодека, включая SD-видео. В ручном режиме можно выбрать вход до 3840×2160 при доступном RGB24-преобразовании. Кадры для обработки уменьшаются до 1920×1080. Частоты выше 60 FPS не предлагаются.
 
  Чтобы проверить изменения из исходников, установите Python 3.11 x64 и выполните в папке проекта:
 
@@ -76,7 +76,7 @@ HDMI и видеофайлы не содержат глубину сцены и 
 
 1. Проверьте подключение **PS5 → HDMI IN карты → USB 3.0 ноутбука**. В списке выберите карту, а не встроенную веб-камеру. После переподключения нажмите «Обновить».
 2. Закройте OBS, «Камеру» и другие программы захвата. В параметрах конфиденциальности Windows проверьте разрешение для классических приложений на доступ к камере.
-3. По умолчанию приложение запрашивает **1920×1080 при 60 FPS**, затем 30 FPS. Режим 640×480 отклоняется. Если карта работает в OBS, закройте OBS перед подключением. Проверьте «1080p30» с FFmpeg, MJPEG или YUY2. Режимы 720p доступны также вручную. Фактическое разрешение отображается в блоке «Видеовход».
+3. По умолчанию приложение запрашивает **1920×1080 при 60 FPS**, затем 30 FPS. Если экран остаётся пустым, выберите **Как у карты** в списке форматов и подключитесь снова. В этом режиме доступно и 640×480. Если карта работает в OBS, закройте OBS перед подключением. Проверьте «1080p30» с FFmpeg, MJPEG или YUY2. Режимы 720p доступны также вручную. Фактическое разрешение отображается в блоке «Видеовход».
 4. Если карта видна, но сигнала нет, проверьте источник вне приложения в «Камере» Windows, затем закройте её. Для игровой трансляции проверьте совместимость HDMI-сигнала и HDCP. Защищённые видеосервисы не предназначены для захвата.
 
 ## Если появляется Failed to extract PIL
@@ -148,7 +148,7 @@ Use Frames → Lossless Scaling → F10 for a borderless output without studio c
 
 Select **Quality → NVIDIA Image Scaling** for D3D11 spatial upscaling with adjustable sharpness. Performance, Balanced and Quality scale each dimension by 1.25×, 1.5× and 2×. The output label identifies CPU fallback. Original bypasses scaling. HDMI capture does not provide game motion vectors or depth for DLSS.
 
-**Miami Studio 0.8.0 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla-Launcher.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Run the installer, choose a folder and launch from Start. Keep the installed executable alongside its _internal directory. Auto starts with a native DirectShow capture graph and falls back to FFmpeg and OpenCV. Manual DirectShow formats include MJPEG, YUY2 and NV12. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. The default requests 1080p60 with a 1080p30 fallback. Close OBS first. Start in Original and select Enhanced for effects. Use HDMI passthrough to a TV for the lowest input latency.
+**Miami Studio 0.8.0** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla-Launcher.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Run the installer, choose a folder and launch from Start. Keep the installed executable alongside its _internal directory. Auto starts with a native DirectShow capture graph and falls back to FFmpeg and OpenCV. Manual DirectShow formats include MJPEG, YUY2 and NV12. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. Auto tries 1080p60/30 and accepts negotiated HD video. If the screen stays blank, choose **Driver default** to leave size, codec and frame rate untouched, including SD modes. Close OBS first. Start in Original and select Enhanced for effects. Use HDMI passthrough to a TV for the lowest input latency.
 
 - **Quality / Color** offers seven presets and a CPU neural filter for detail and noise. Set strength to zero to bypass it. The network is trained on procedural edges and noise. Its weights and [training script](tools/train_detail.py) are included in this repository.
 - **HUD** uses bundled English and Russian OCR. For offline English-to-Russian subtitles choose English and download the optional Argos model once (196 MB, SHA-256 checked). Frames and recognized text stay on your PC. Text recognition and translations may be inaccurate.
