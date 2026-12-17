@@ -16,7 +16,8 @@
 GtaUmerla is a Windows visual-enhancement companion for a PS5 HDMI capture setup. It processes the captured image on the PC, provides lightweight color and glow presets, Smart HUD OCR, live performance metrics and optional Lossless Scaling launch/profile helpers.
 
 ### 0.4.0 highlights
-- Redesigned Neon Miami desktop interface with a live preview, compact sidebar, Shader Lab, Smart HUD and GPU dashboard.
+- Build 2 checks public GitHub Releases at startup and every 15 minutes, including betas. Use Profiles to check manually. The banner opens the official release page, with options to defer or skip a build. Installation is manual.
+- Redesigned Neon Miami desktop interface with a live preview, tabbed controls, shader presets, Smart HUD and GPU dashboard.
 - Seven lightweight shader presets: Clean HDR Lite, Cinematic Lite, Neon Night Lite, Vice City Lite, Soft Bloom Lite, Sharp Clarity and Performance.
 - Smart HUD includes Tesseract OCR 5.5.3 and English/Russian fast language models inside the EXE. No separate OCR installation is needed.
 - Optional NVIDIA CUDA 12 runtime setup on first launch, installed into the current user's app folder. No system-wide CUDA Toolkit or admin rights are required.
@@ -46,7 +47,8 @@ Report bugs and GPU compatibility feedback through [Telegram support](https://t.
 GtaUmerla — приложение-компаньон для Windows и PS5 с HDMI-картой захвата. Оно обрабатывает изображение, поступающее с карты захвата на ПК, добавляет лёгкие цветовые и световые пресеты, распознаёт видимый игровой текст через Smart HUD, показывает метрики производительности и помогает запускать Lossless Scaling с сохранёнными настройками.
 
 ### Главное в версии 0.4.0
-- Полностью обновлённый интерфейс Neon Miami: предпросмотр, компактная боковая панель, Shader Lab, Smart HUD и мониторинг GPU.
+- Сборка 2 проверяет публичные релизы GitHub при запуске и каждые 15 минут, включая бета-версии. Ручная проверка доступна во вкладке «Профили». Можно открыть страницу релиза, отложить обновление или пропустить сборку. Установка выполняется вручную.
+- Полностью обновлённый интерфейс Neon Miami: предпросмотр, вкладки настроек, пресеты шейдеров, Smart HUD и мониторинг GPU.
 - Семь лёгких пресетов: Clean HDR Lite, Cinematic Lite, Neon Night Lite, Vice City Lite, Soft Bloom Lite, Sharp Clarity и Performance.
 - Smart HUD уже содержит Tesseract OCR 5.5.3 и английскую/русскую fast-модели внутри EXE. Отдельно устанавливать OCR не нужно.
 - При первом запуске на совместимой NVIDIA можно автоматически установить CUDA 12 runtime в папку пользователя. Системный CUDA Toolkit и права администратора не нужны.
