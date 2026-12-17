@@ -34,7 +34,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
           python -m pip install pyinstaller pillow
-          python -c "import PySide6, cv2, numpy, psutil, pytesseract; from pip._internal.cli.main import main; print('Build imports OK / Импорты сборки OK')"
+          python -c "import PySide6, cv2, numpy, psutil, pytesseract; from pip._internal.cli.main import main; print('Build imports OK')"
 
       - name: Bundle Tesseract OCR / Встроить Tesseract OCR
         shell: pwsh
@@ -107,5 +107,5 @@ jobs:
             **RU:** Скачивайте автономный GtaUmerla.exe только из этого релиза. Smart HUD уже содержит Tesseract OCR 5.5.3 с английской и русской моделями — отдельно устанавливать OCR не нужно. На совместимых системах NVIDIA при первом запуске предлагается автоматическая установка компонентов CUDA 12 в профиль пользователя. Системный CUDA Toolkit и права администратора не требуются. Если CUDA недоступна или установка пропущена, лёгкие шейдеры работают через CPU на NVIDIA, AMD и Intel.
           draft: false
           prerelease: true
-          make_latest: true
+          make_latest: false
           files: dist/GtaUmerla.exe
