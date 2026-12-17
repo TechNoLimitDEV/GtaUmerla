@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from collections import deque
 
 import cv2
+from studio_engine import MODEL, ModelDownload, RussianTranslator, scan_hud, restore, detail_table
 import numpy as np
 import psutil
 try:
@@ -26,7 +27,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPush
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
-APP_VERSION = "0.4.0 BETA"
+APP_VERSION = "0.5.0 BETA"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GtaUmerla"
 APP_DIR.mkdir(parents=True, exist_ok=True)
 CUDA_RUNTIME_DIR = APP_DIR / "cuda_runtime"
@@ -39,7 +40,7 @@ TELEGRAM = "https://t.me/Sokratsq"
 
 RELEASES_URL = "https://github.com/TechNoLimitDEV/GtaUmerla/releases"
 RELEASES_API = "https://api.github.com/repos/TechNoLimitDEV/GtaUmerla/releases?per_page=30"
-BUILD_REVISION = 2
+BUILD_REVISION = 1
 
 
 def available_update(releases, current=APP_VERSION, revision=BUILD_REVISION):
@@ -181,7 +182,7 @@ def make_hero_art(width=320, height=420):
         QPoint(int(width*.85),int(height*.74)), QPoint(int(width*.94),int(height*.80)),
         QPoint(int(width*.92),int(height*.86)), QPoint(int(width*.10),int(height*.86))
     ])
-    p.setBrush(QColor("#111827"))
+    p.setBrush(QColor("#170f28"))
     p.setPen(QPen(QColor("#c7ff72"),max(2,int(width*.008))))
     p.drawPolygon(car)
     p.setPen(Qt.NoPen)
@@ -423,6 +424,7 @@ class NvidiaPerformanceEngine:
         return cv2.GaussianBlur(image, (0,0), float(sigma))
 
     def process(self, frame, opts, rng):
+        frame = restore(frame,opts.get("neural",0))
         self.last_used_cuda = False
         if self.cupy_enabled:
             self._frames_since_memory_check += 1
@@ -505,6 +507,8 @@ class AdaptiveQualityController:
         if self.level>=2:
             out["bloom"]=int(out.get("bloom",0)*.65)
             out["glow"]=int(out.get("glow",0)*.65)
+        if self.level>=2:
+            out["neural"]=0
         if self.level>=3:
             out["sharpen"]=int(out.get("sharpen",0)*.6)
             out["shadow"]=int(out.get("shadow",0)*.8)
@@ -534,7 +538,7 @@ class AdaptiveQualityController:
 
 
 OBJECTIVE_WORDS=re.compile(
-    r"(mission|objective|new task|go to|reach|follow|find|deliver|collect|escape|eliminate|search|return to|drive to|press|hold|checkpoint|задан|цель|добер|следуй|найди|достав|собер|уничтож|нажм|удерж|вернись|покинь)",
+    r"(get in|lose the|take out|meet |pick up|leave the|protect|steal|head to|потеряй|езжай|укради|защити|mission|objective|new task|go to|reach|follow|find|deliver|collect|escape|eliminate|search|return to|drive to|press|hold|checkpoint|задан|цель|добер|следуй|найди|достав|собер|уничтож|нажм|удерж|вернись|покинь)",
     re.IGNORECASE
 )
 
@@ -567,17 +571,20 @@ class SmartHUDWorker(QThread):
         self._latest_frame=None
         self._stop_event=threading.Event()
         self._last_message=""
+        self.translate=False
+        self.area="auto"
+        self.translator=None
     def submit_frame(self,frame):
         with self._lock:
             self._latest_frame=frame.copy()
     def stop(self):
         self._stop_event.set()
-        self.wait(4000)
+        self.wait()
     def run(self):
         if pytesseract is None:
             self.status.emit("OCR wrapper unavailable / Модуль OCR недоступен; reinstall GtaUmerla / переустановите GtaUmerla.")
             return
-        while not self._stop_event.wait(1.5):
+        while not self._stop_event.wait(.16):
             with self._lock:
                 frame=self._latest_frame
                 self._latest_frame=None
@@ -598,17 +605,26 @@ class SmartHUDWorker(QThread):
                 continue
             try:
                 pytesseract.pytesseract.tesseract_cmd=str(exe)
-                height,width=frame.shape[:2]
-                scale=min(1.0,1280.0/max(width,1))
-                if scale<1:
-                    frame=cv2.resize(frame,(int(width*scale),int(height*scale)),interpolation=cv2.INTER_AREA)
-                gray=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
-                gray=cv2.threshold(gray,0,255,cv2.THRESH_BINARY+cv2.THRESH_OTSU)[1]
-                data_dir=Path(exe).parent / "tessdata"
-                config=f'--oem 3 --psm 6 --tessdata-dir "{data_dir}"' if data_dir.is_dir() else "--oem 3 --psm 6"
-                raw=pytesseract.image_to_string(gray,lang=self.language,config=config,timeout=2)
-                self.text.emit(summarize_hud_text(raw))
-                self.status.emit("OCR active / OCR активен · visible text scan every ~1.5 sec / анализ видимого текста каждые ~1,5 сек")
+                data_dir=Path(exe).parent/"tessdata"
+                config="--oem 3 --psm 11"
+                if data_dir.is_dir():
+                    config+=f' --tessdata-dir "{data_dir}"'
+                lines=scan_hud(pytesseract,frame,self.language,config,self.area)
+                if self._stop_event.is_set():
+                    return
+                state="OCR  ·  "+self.language.upper()
+                objectives=[bool(OBJECTIVE_WORDS.search(x)) for x in lines]
+                if self.translate and lines:
+                    try:
+                        if self.translator is None:
+                            self.translator=RussianTranslator(APP_DIR)
+                        lines=[self.translator.translate(x) for x in lines]
+                        state+="  ·  EN → RU"
+                    except Exception as exc:
+                        state+="  ·  "+local("Translation unavailable","Перевод недоступен")+"  "+str(exc)[:95]
+                text="\n".join(("◆ " if flag else "")+line for line,flag in zip(lines[:4],objectives))
+                self.text.emit(text)
+                self.status.emit(state)
                 self._last_message=""
             except Exception as exc:
                 message="OCR error / Ошибка OCR: "+str(exc)[:120]
@@ -706,7 +722,7 @@ class CaptureWorker(QThread):
                 self.auto_optimize=auto_optimize
     def stop(self):
         self.stop_event.set()
-        self.wait(4000)
+        self.wait()
     def run(self):
         cap=cv2.VideoCapture(self.index,cv2.CAP_DSHOW)
         if not cap.isOpened():
@@ -721,6 +737,7 @@ class CaptureWorker(QThread):
         h=int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         source_fps=cap.get(cv2.CAP_PROP_FPS) or 60
         target_ms=1000.0/max(source_fps,1)
+        detail_table()
         self.status.emit(f"HDMI {w}×{h} · {source_fps:.0f} FPS · {self.engine.backend_name} / режим обработки",True)
         n=0
         over=0
@@ -745,6 +762,7 @@ class CaptureWorker(QThread):
             if low:
                 opts["grain"]=0
                 opts["fog"]=0
+            target_ms=1000.0/max(opts.get("target") or source_fps,1)
             effective=self.adaptive.apply(opts) if auto else opts
             start=time.perf_counter()
             processed=self.engine.process(original,effective,self.rng)
@@ -755,8 +773,9 @@ class CaptureWorker(QThread):
                 over+=1
             if self.engine.last_used_cuda:
                 cuda_frames+=1
-            if self.hud_worker and time.perf_counter()-last_hud>=1.5:
-                self.hud_worker.submit_frame(original)
+            hud=self.hud_worker
+            if hud and time.perf_counter()-last_hud>=.65:
+                hud.submit_frame(original)
                 last_hud=time.perf_counter()
             if mode=="Original":
                 display=original
@@ -784,6 +803,9 @@ class CaptureWorker(QThread):
                 p95=float(np.percentile(frame_times,95)) if frame_times else elapsed
                 cuda_state="ACTIVE / АКТИВНО" if cuda_frames else ("AVAILABLE / ДОСТУПНО" if self.engine.cuda_available else "OFF / ВЫКЛ")
                 self.metrics.emit({
+                    "samples":list(frame_times),
+                    "budget":target_ms,
+                    "neural":effective.get("neural",0),
                     "fps":f"{n/(now-t0):.1f}",
                     "frame_ms":f"{avg:.1f} ms",
                     "p95":f"{p95:.1f} ms",
@@ -810,83 +832,222 @@ def local(en, ru):
 
 
 STUDIO_STYLE = """
-QMainWindow, QWidget#studio, QScrollArea, QScrollArea > QWidget > QWidget {background:#0c1019}
+QMainWindow {background:#100c26}
+QWidget#studio {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #301844,stop:.38 #100e24,stop:.7 #15112e,stop:1 #142643)}
+QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget, QStackedWidget {background:transparent}
+QLabel#edition {color:#ff9acd;font-size:12px;letter-spacing:2px;font-weight:700}
+QLabel#signal {color:#ffe6fd;background:#372645;border-radius:10px;padding:6px 11px}
+QPushButton[preset="true"] {text-align:left;padding:8px 8px;font-weight:600}
+QToolTip {background:#261938;color:white;border:1px solid #705998}
 QWidget {color:#eff3ff; font-family:"Segoe UI"; font-size:13px}
 QLabel {background:transparent}
-QFrame#panel {background:#151c29; border:1px solid #273246; border-radius:14px}
+QFrame#panel {background:rgba(29,23,53,206); border:1px solid #493563; border-radius:14px}
 QLabel#brand {font-size:23px; font-weight:800}
-QLabel#muted {color:#abb8cd}
+QLabel#muted {color:#c2b6d8}
 QLabel#section {font-weight:700; font-size:16px}
 QLabel#metricValue {font-weight:700; font-size:18px; color:#9bf5df}
-QLabel#number {background:#263148; border-radius:5px; padding:3px; color:#b9fff0}
-QPushButton, QComboBox, QSpinBox, QLineEdit {background:#202b40; border:1px solid #35425c; border-radius:7px; padding:8px 10px}
-QComboBox QAbstractItemView {background:#202b40; selection-background-color:#3b5165}
-QPushButton:hover, QComboBox:hover, QSpinBox:hover {background:#2c3953; border-color:#7c94bc}
-QPushButton:checked, QTabBar::tab:selected {color:#8af5dc; background:#193a3b; border:1px solid #418b81}
-QPushButton#primary {background:#75eed3; color:#081921; font-weight:700}
+QLabel#number {background:#352948; border-radius:5px; padding:3px; color:#b9fff0}
+QPushButton, QComboBox, QSpinBox, QLineEdit {background:#2c2348; border:1px solid #483963; border-radius:7px; padding:8px 10px}
+QComboBox QAbstractItemView {background:#2c2348; selection-background-color:#3b5165}
+QPushButton:hover, QComboBox:hover, QSpinBox:hover {background:#412e63; border-color:#cd82ff}
+QPushButton:checked, QTabBar::tab:selected {color:#ffd8fc; background:#422252; border:1px solid #d677ce}
+QPushButton#primary {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #ff84c2, stop:1 #bc96ff);color:#1b0e2d; font-weight:700}
 QPushButton#primary:hover {background:#a6ffeb}
 QPushButton:focus, QComboBox:focus, QSpinBox:focus, QCheckBox:focus {border:1px solid #b6a5ff}
-QPushButton:disabled {color:#8995ac; background:#192233}
+QPushButton:disabled {color:#8995ac; background:#241c39}
 QTabWidget::pane, QScrollArea {border:0}
-QTabBar::tab {background:#151c29; color:#b8c5dc; border-radius:7px; padding:10px 7px; margin:0 2px; border:1px solid transparent}
+QTabBar::tab {background:rgba(29,23,53,206); color:#b8c5dc; border-radius:7px; padding:10px 7px; margin:0 2px; border:1px solid transparent}
 QTabBar::tab:hover {color:white; border-color:#62779a}
 QCheckBox {spacing:8px}
-QSlider::groove:horizontal {height:4px; background:#344059; border-radius:2px}
-QSlider::sub-page:horizontal {background:#6adcc7; border-radius:2px}
-QSlider::handle:horizontal {background:#b6fff1; width:14px; margin:-5px 0; border-radius:7px}
+QSlider::groove:horizontal {height:4px; background:#504064; border-radius:2px}
+QSlider::sub-page:horizontal {background:#ea70ce; border-radius:2px}
+QSlider::handle:horizontal {background:#ffe3fa; width:14px; margin:-5px 0; border-radius:7px}
 QSlider::handle:horizontal:focus {background:#ccaaff}
-QScrollBar:vertical {background:#111827; width:8px}
-QScrollBar::handle:vertical {background:#465574; border-radius:4px; min-height:30px}
+QScrollBar:vertical {background:#170f28; width:8px}
+QScrollBar::handle:vertical {background:#805c9b; border-radius:4px; min-height:30px}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0}
 """
 
 
+class FrameGraph(QWidget):
+    """Rolling per-frame processing cost and target budget."""
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(74)
+        self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
+        self.values=[]
+        self.target=16.67
+
+    def set_data(self,values,target):
+        self.values=values
+        self.target=target
+        self.update()
+
+    def paintEvent(self,event):
+        p=QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w,h=self.width(),self.height()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(12,10,32,200))
+        p.drawRoundedRect(self.rect(),10,10)
+        p.setPen(QColor("#bcb5d7"))
+        if not self.values:
+            p.drawText(self.rect(),Qt.AlignCenter,local("Frame time  ·  — ms","Время кадра  ·  — мс"))
+            return
+        ceiling=max(1.5*self.target,max(self.values),1)
+        y=lambda n: int(h-7-(h-29)*n/ceiling)
+        p.drawText(10,16,f"{self.values[-1]:.1f} ms   /   {self.target:.1f} ms")
+        p.setPen(QPen(QColor("#fa88b4"),1,Qt.DashLine))
+        p.drawLine(8,y(self.target),w-8,y(self.target))
+        p.setPen(QPen(QColor("#73f4e5"),1.6))
+        p.drawPolyline(QPolygon([QPoint(8+int(i*(w-16)/max(len(self.values)-1,1)),y(v))
+                                  for i,v in enumerate(self.values)]))
+
+
+class Telemetry(QFrame):
+    def __init__(self,parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setStyleSheet("Telemetry{background:rgba(12,8,30,214);border:1px solid #7662a1;border-radius:10px}")
+        layout=QVBoxLayout(self)
+        layout.setContentsMargins(7,6,7,6)
+        self.line=QLabel()
+        self.line.setStyleSheet("color:#f6f1ff;font:bold 12px 'Segoe UI';background:transparent")
+        layout.addWidget(self.line)
+        self.graph=FrameGraph()
+        layout.addWidget(self.graph)
+        self.setFixedSize(234,114)
+        self.hide()
+
+    def render_metrics(self,metrics,enabled):
+        if not enabled or not metrics.get("samples"):
+            self.hide()
+            return
+        self.line.setText(f"  {metrics['fps']} FPS    GPU {metrics['gpu']}    CPU {metrics['cpu']}")
+        self.graph.set_data(metrics["samples"],metrics["budget"])
+        self.move(max(4,self.parentWidget().width()-self.width()-12),12)
+        self.show()
+        self.raise_()
+
+
+def paint_coast(p,w,h):
+    from PySide6.QtGui import QRadialGradient, QPainterPath
+    horizon=int(h*.78)
+    cx,cy=int(.68*w),int(.59*h)
+    r=min(int(.235*h),int(.2*w))
+    sky=QLinearGradient(0,0,0,horizon)
+    for pos,color in [(0,"#100c29"),(.28,"#2c1858"),(.56,"#673092"),(.84,"#db4b9c"),(1,"#ffa577")]:
+        sky.setColorAt(pos,QColor(color))
+    p.fillRect(0,0,w,horizon,sky)
+    glow=QRadialGradient(cx,cy,r*2.4)
+    glow.setColorAt(0,QColor("#effd7c48"))
+    glow.setColorAt(1,QColor("#00ee5a74"))
+    p.fillRect(0,0,w,horizon,glow)
+    p.setPen(Qt.NoPen)
+    rng=np.random.default_rng(27)
+    for x,y in rng.random((140,2)):
+        p.setBrush(QColor(255,238,250,int(rng.integers(50,185))))
+        p.drawEllipse(int(w*x),int(.53*h*y),2,2)
+    sun=QLinearGradient(0,cy-r,0,cy+r)
+    sun.setColorAt(0,QColor("#fff5b0"))
+    sun.setColorAt(.55,QColor("#ff9868"))
+    sun.setColorAt(1,QColor("#ff388e"))
+    p.setBrush(sun)
+    p.drawEllipse(QPoint(cx,cy),r,r)
+    for i in range(9):
+        dy=int(r*(-.17+i*.125))
+        dx=int((r*r-dy*dy)**.5)
+        p.fillRect(cx-dx,cy+dy,dx*2,1+i//2,QColor("#d54990"))
+    for layer,color in enumerate(["#793e87","#36235c","#170f38"]):
+        x=0
+        while x<w:
+            bw=int(rng.uniform(.009,.041)*w)
+            bh=int(h*(.04+rng.uniform(.02,.28)*min(1,abs(x-cx)/(.32*w)))*(1-layer*.2))
+            top=horizon-bh
+            p.fillRect(x,top,bw,bh,QColor(color))
+            if rng.random()<.4:
+                p.fillRect(x+bw//2,top-10,1,10,QColor(color))
+                p.fillRect(x,top,bw,2,QColor("#ff6fb9"))
+            if layer:
+                for xx in range(x+3,x+bw-2,5):
+                    for yy in range(top+4,horizon,7):
+                        if rng.random()<.26:
+                            p.fillRect(xx,yy,2,2,QColor(rng.choice(["#a184e4","#fc94c7","#52dbeb"])))
+            x+=max(1,bw)
+    ocean=QLinearGradient(0,horizon,0,h)
+    ocean.setColorAt(0,QColor("#452868"))
+    ocean.setColorAt(1,QColor("#120e32"))
+    p.fillRect(0,horizon,w,h-horizon,ocean)
+    for i in range(560):
+        x=int(rng.random()*w)
+        y=int(rng.uniform(horizon,h))
+        tint=QColor("#ff916e" if abs(x-cx)<rng.uniform(.1,1.1)*r else rng.choice(["#b465ff","#62d6ff","#ff54ac"]))
+        tint.setAlpha(int(rng.uniform(20,150)*(h-y)/(h-horizon)))
+        p.fillRect(x,y,int(rng.uniform(3,45)),2,tint)
+    for x,y,scale in [(.08,.19,.32),(.20,.5,.18),(.96,.34,.24)]:
+        p.save()
+        p.translate(x*w,y*h)
+        p.scale(h*scale/100,h*scale/100)
+        p.setBrush(QColor("#100e29"))
+        tree=QPainterPath()
+        tree.moveTo(0,0)
+        tree.quadTo(-18,110,-4,300)
+        tree.lineTo(12,300)
+        tree.quadTo(-13,100,4,0)
+        p.drawPath(tree)
+        for angle in (-160,-130,-100,-60,-35,-5,25,58,112,145):
+            p.save()
+            p.rotate(angle)
+            leaf=QPainterPath()
+            leaf.moveTo(0,0)
+            leaf.cubicTo(38,-36,82,-19,102,10)
+            for i in range(9,0,-1):
+                yy=-10+(i-5)**2*.84
+                leaf.lineTo(i*10,yy+8)
+                leaf.lineTo(i*10-2,yy)
+                leaf.lineTo(i*10-6,yy+7)
+            leaf.closeSubpath()
+            p.drawPath(leaf)
+            p.restore()
+        p.restore()
+
+
+def swatch(colors,size=22):
+    image=QPixmap(size,size)
+    image.fill(Qt.transparent)
+    painter=QPainter(image)
+    painter.setRenderHint(QPainter.Antialiasing)
+    gradient=QLinearGradient(0,0,size,size)
+    for i,c in enumerate(colors):
+        gradient.setColorAt(i/(len(colors)-1),QColor(c))
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(gradient)
+    painter.drawRoundedRect(0,0,size,size,size*.27,size*.27)
+    painter.end()
+    return image
+
+
 class Monitor(QLabel):
-    """Draw the standby scene only while the capture has no frame."""
-    def paintEvent(self, event):
+    def paintEvent(self,event):
         if self.pixmap() and not self.pixmap().isNull():
             return super().paintEvent(event)
-        p = QPainter(self)
+        p=QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        w, h = self.width(), self.height()
-        sky = QLinearGradient(0, 0, 0, h)
-        for stop, color in [(0,"#090e20"),(.43,"#272049"),(.68,"#733f79"),
-                            (.8,"#f37c88"),(1,"#151f38")]:
-            sky.setColorAt(stop, QColor(color))
-        p.fillRect(self.rect(), sky)
-        p.setPen(Qt.NoPen)
-        rng = np.random.default_rng(42)
-        p.setBrush(QColor("#98b5c8ff"))
-        for x,y in rng.random((95,2)):
-            p.drawEllipse(int(w*x), int(h*.57*y), 2, 2)
-        radius = int(min(h*.135, w*.105))
-        x, y = w//2, int(h*.74)
-        p.setBrush(QColor("#ffbd95"))
-        p.drawEllipse(QPoint(x,y),radius,radius)
-        for i in range(7):
-            p.fillRect(x-radius,y+i*radius//8,2*radius,2+i//2,QColor("#b05b80"))
-        for layer, color in enumerate(["#493057","#211e40","#101629"]):
-            left = 0
-            while left < w:
-                width = int(rng.integers(15,49))
-                height = int(h*(.14 + abs(left/w-.5)*rng.uniform(.12,.61)-layer*.045))
-                top = h-height
-                p.fillRect(left,top,width,height,QColor(color))
-                if rng.random() < .35:
-                    p.fillRect(left+6,top-14,2,14,QColor(color))
-                for col in range(left+4,left+width-3,7):
-                    for row in range(top+6,h,10):
-                        if rng.random() < .23:
-                            p.fillRect(col,row,3,3,QColor("#dc92a2" if layer==1 else "#69769c"))
-                left += width
-        p.setPen(QColor("#f7f7ff"))
-        p.setFont(QFont("Segoe UI", 16, QFont.Bold))
-        p.drawText(0,int(h*.36),w,38,Qt.AlignCenter,self.text())
-        p.setFont(QFont("Segoe UI", 10))
-        p.setPen(QColor("#d4cfe9"))
-        p.drawText(0,int(h*.36)+40,w,28,Qt.AlignCenter,
-                   local("Select the capture device above and connect HDMI",
-                         "Выберите устройство сверху и подключите HDMI"))
+        w,h=self.width(),self.height()
+        paint_coast(p,w,h)
+        p.setBrush(QColor(12,9,37,207))
+        p.setPen(QColor(215,157,255,130))
+        box=min(w-36,410)
+        x=(w-box)//2
+        y=int(h*.16)
+        p.drawRoundedRect(x,y,box,84,16,16)
+        p.setPen(QColor("#fff6ff"))
+        p.setFont(QFont("Segoe UI",15,QFont.Bold))
+        p.drawText(x,y+12,box,32,Qt.AlignCenter,self.text())
+        p.setFont(QFont("Segoe UI",10))
+        p.setPen(QColor("#dbcff6"))
+        p.drawText(x,y+43,box,26,Qt.AlignCenter,local("Choose a capture device above and connect",
+                                                     "Выберите карту захвата и подключите HDMI"))
         p.end()
 
 
@@ -910,14 +1071,16 @@ class Fullscreen(QMainWindow):
         super().__init__(parent)
         self.setWindowTitle("GtaUmerla Fullscreen Preview / Полноэкранный предпросмотр")
         self.label=QLabel("Waiting for HDMI signal / Ожидание HDMI-сигнала")
+        self.label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Ignored)
         self.label.setAlignment(Qt.AlignCenter)
-        self.label.setStyleSheet("background:#000;color:#c7ff72;font-size:22px")
+        self.label.setStyleSheet("background:#000;color:#adfff7;font-size:22px")
         self.hud_overlay=QLabel("SMART HUD · ожидание",self.label)
         self.hud_overlay.setGeometry(14,14,480,100)
         self.hud_overlay.setTextFormat(Qt.PlainText)
         self.hud_overlay.setWordWrap(True)
-        self.hud_overlay.setStyleSheet("background:rgba(5,10,16,210);color:#c7ff72;border:1px solid #78934c;border-radius:8px;padding:9px;font-size:11pt")
+        self.hud_overlay.setStyleSheet("background:rgba(5,10,16,210);color:#adfff7;border:1px solid #9762bc;border-radius:8px;padding:9px;font-size:11pt")
         self.hud_overlay.raise_()
+        self.overlay=Telemetry(self.label)
         self.setCentralWidget(self.label)
     def show_frame(self,pix):
         self.label.setPixmap(pix.scaled(self.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation))
@@ -925,10 +1088,13 @@ class Fullscreen(QMainWindow):
     def set_hud_text(self,text):
         self.hud_overlay.setText(text[:500])
         self.hud_overlay.adjustSize()
-        self.hud_overlay.setFixedWidth(min(max(380,self.width()//3),620))
+        self.hud_overlay.setFixedWidth(min(max(380,self.width()//2),820))
+        self.hud_overlay.adjustSize()
+        self.hud_overlay.move((self.width()-self.hud_overlay.width())//2,max(12,self.height()-self.hud_overlay.height()-55))
         self.hud_overlay.raise_()
     def keyPressEvent(self,e):
-        if e.key() in (Qt.Key_Escape,Qt.Key_F11):
+        if e.key()==Qt.Key_F8:self.parent().osd.toggle()
+        elif e.key() in (Qt.Key_Escape,Qt.Key_F11):
             self.close()
         else:
             super().keyPressEvent(e)
@@ -989,7 +1155,7 @@ class MainWindow(QMainWindow):
         logo.setPixmap(make_hero_art(256,256).scaled(42,42,Qt.KeepAspectRatio,Qt.SmoothTransformation))
         header.addWidget(logo)
         label(header, "GtaUmerla", "brand")
-        label(header, APP_VERSION)
+        label(header, "MIAMI   "+APP_VERSION, "edition")
         header.addStretch()
         label(header, local("HDMI device", "Устройство HDMI"))
         self.device = QSpinBox()
@@ -1013,7 +1179,7 @@ class MainWindow(QMainWindow):
         pv.setSpacing(12)
         heading = QHBoxLayout()
         pv.addLayout(heading)
-        self.status = label(heading, "●  OFFLINE")
+        self.status = label(heading, "●  OFFLINE","signal")
         heading.addStretch()
         self.latency = action(heading, local("Low latency","Низкая задержка"), self.toggle_latency)
         self.latency.setCheckable(True)
@@ -1025,6 +1191,7 @@ class MainWindow(QMainWindow):
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setStyleSheet("background:#05070b")
         pv.addWidget(self.preview,1)
+        self.overlay=Telemetry(self.preview)
         self.hud_overlay = QLabel(self.preview)
         self.hud_overlay.setTextFormat(Qt.PlainText)
         self.hud_overlay.setWordWrap(True)
@@ -1046,9 +1213,13 @@ class MainWindow(QMainWindow):
         left.addWidget(strip)
         summary = QHBoxLayout(strip)
         summary.setContentsMargins(18,10,18,10)
+        self.strip_graph=FrameGraph()
+        self.strip_graph.setFixedWidth(182)
+        summary.addWidget(self.strip_graph)
         self.tabs = QTabWidget()
-        self.tabs.setFixedWidth(390)
+        self.tabs.setFixedWidth(388)
         self.tabs.tabBar().setExpanding(True)
+        self.tabs.tabBar().setDrawBase(False)
         body.addWidget(self.tabs)
 
         def tab(title):
@@ -1076,6 +1247,12 @@ class MainWindow(QMainWindow):
         hud = tab("Smart HUD")
         stats = tab("GPU / FPS")
         profiles = tab(local("Profiles","Профили"))
+        neural = card(effects,local("Neural detail","Нейрообработка"))
+        self.rows["neural"]=SliderRow("neural",local("Denoise + detail","Шум и детали"),0,100,55)
+        self.rows["neural"].changed.connect(self.push)
+        neural.addWidget(self.rows["neural"])
+        self.ai_state=label(neural,local("Ready · 0% disables the filter","Готово · 0% отключает фильтр"))
+        self.ai_state.setToolTip(local("Auto quality can suspend the filter at L2","При нагрузке L2 автоматика отключает фильтр"))
         sh = card(effects,local("Shader presets","Пресеты шейдеров"))
         self.shader = QComboBox()
         self.shader.addItems(list(SHADER_PRESETS)+["Custom / Пользовательский"])
@@ -1084,8 +1261,15 @@ class MainWindow(QMainWindow):
         grid = QGridLayout()
         sh.addLayout(grid)
         self.preset_buttons = {}
+        palettes=[("#f4ffff","#6fe9fe","#534ccc"),("#fa9f71","#af6c74","#123856"),
+                  ("#13e2ff","#692bef","#ff3697"),("#ffea83","#ff61ad","#7b40f0"),
+                  ("#fffbd6","#ffb1c8","#bb81ff"),("#ddf8ff","#8093ae","#283552"),
+                  ("#d6ffa5","#46dfbe","#215277")]
         for i,name in enumerate(SHADER_PRESETS):
             button = QPushButton(name.split(" / ")[0])
+            button.setIcon(QIcon(swatch(palettes[i])))
+            button.setIconSize(QSize(22,22))
+            button.setProperty("preset",True)
             button.setCheckable(True)
             button.setCursor(Qt.PointingHandCursor)
             button.clicked.connect(lambda _, n=name:self.apply_shader(n))
@@ -1131,21 +1315,52 @@ class MainWindow(QMainWindow):
         for title,code in [("English","eng"),("Русский","rus"),("English + Русский","eng+rus")]:
             self.ocr_lang.addItem(title,code)
         hc.addWidget(self.ocr_lang)
+        self.scan_area=QComboBox()
+        for title,key in [(local("Objectives + subtitles","Задания и субтитры"),"auto"),
+                          (local("Subtitles only","Только субтитры"),"bottom"),
+                          (local("Full screen","Весь экран"),"full")]:
+            self.scan_area.addItem(title,key)
+        hc.addWidget(self.scan_area)
+        self.translate=QCheckBox(local("Offline translation · EN → RU","Локальный перевод · EN → RU"))
+        hc.addWidget(self.translate)
+        self.download=None
+        self.download_button=action(hc,local("Download Argos · 196 MB","Скачать Argos · 196 МБ"),self.start_model_download)
+        self.translate.setEnabled((APP_DIR/MODEL/"model/model.bin").is_file())
+        self.translate.setChecked(self.translate.isEnabled() and read_json(SETTINGS_FILE,{}).get("translate",False))
+        self.download_button.setVisible(not self.translate.isEnabled())
+        self.translate.toggled.connect(self.configure_hud)
+        self.translate.toggled.connect(self.save_language_choice)
+        self.scan_area.currentIndexChanged.connect(self.configure_hud)
+        self.ocr_lang.currentIndexChanged.connect(self.configure_hud)
         self.hud_text_label = label(hc,"—","section",True)
         self.hud_text_label.setTextFormat(Qt.PlainText)
         self.hud_status = label(hc,"Tesseract OCR" if self.tesseract_path else local("OCR unavailable","OCR не найден"),wrap=True)
         action(hc,local("Choose Tesseract","Выбрать Tesseract"),self.select_tesseract)
-        label(hc,local("Reconnect HDMI after changing the OCR language.",
-                       "После смены языка переподключите HDMI."),wrap=True)
+        label(hc,local("Select English for translation. Frames and text stay on this PC.",
+                       "Для перевода выберите English. Кадры и текст остаются на компьютере."),wrap=True)
 
         ge = card(stats,local("Processing","Обработка"))
         self.gpu_label = label(ge,self.gpu_text(),wrap=True)
         self.cuda_idle = "CUDA READY" if load_cuda_runtime() else "CPU"
         self.cuda_status_label = label(ge,self.cuda_idle)
+        self.frame_target=QComboBox()
+        self.frame_target.addItem(local("Auto · HDMI rate","Авто · частота HDMI"),0)
+        for fps in (30,45,60):
+            self.frame_target.addItem(f"{fps} FPS   ·   {1000/fps:.1f} ms",fps)
+        self.frame_target.currentIndexChanged.connect(self.push)
+        label(ge,local("Processing budget","Цель обработки"))
+        ge.addWidget(self.frame_target)
         self.auto_optimize = QCheckBox(local("Adaptive quality","Адаптивное качество"))
         self.auto_optimize.setChecked(True)
         self.auto_optimize.toggled.connect(self.push)
         ge.addWidget(self.auto_optimize)
+        self.osd=QCheckBox(local("Show overlay · F8","Показывать оверлей · F8"))
+        self.osd.toggled.connect(self.refresh_overlay)
+        ge.addWidget(self.osd)
+        label(ge,local("Processing time · last 120 frames","Время обработки · 120 кадров"))
+        self.chart=FrameGraph()
+        ge.addWidget(self.chart)
+        label(ge,local("Pink line = frame budget","Розовая линия — бюджет кадра"),wrap=True)
         action(ge,local("Auto tune","Автонастройка"),self.auto_tune)
         action(ge,local("Set up CUDA","Настроить CUDA"),self.setup_cuda)
         perf = card(stats,local("Live metrics","Мониторинг"))
@@ -1156,7 +1371,10 @@ class MainWindow(QMainWindow):
             ("temp",local("Temperature","Температура")), ("vram","VRAM"), ("cuda","CUDA"),
             ("quality",local("Quality","Качество")), ("ram","RAM"), ("over",local("Over budget","Превышения"))]):
             row = QVBoxLayout() if i < 4 else QHBoxLayout()
-            (summary if i < 4 else perf).addLayout(row)
+            if i < 4:
+                summary.insertLayout(i,row)
+            else:
+                perf.addLayout(row)
             label(row,title)
             self.metric_labels[key] = label(row,"—","metricValue",i>=4)
         action(perf,local("Export benchmark","Экспорт статистики"),self.export_benchmark)
@@ -1188,6 +1406,12 @@ class MainWindow(QMainWindow):
         action(profiles,local("Report a bug","Сообщить об ошибке"),lambda:__import__("webbrowser").open(TELEGRAM))
 
         self.setup_updates(root,profiles)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if hasattr(self,"strip_graph"):
+            self.strip_graph.setVisible(self.width()>=1120)
+            self.refresh_overlay()
 
     def setup_updates(self, root, profiles):
         self.update_bar = self.panel()
@@ -1323,7 +1547,47 @@ class MainWindow(QMainWindow):
         d={k:r.get() for k,r in self.rows.items()}; d["lut"]=self.lut.currentText(); return d
     def push(self):
         if self.worker and self.worker.isRunning():
-            self.worker.configure(self.options(),self.mode,self.low_latency,self.auto_optimize.isChecked())
+            self.worker.configure(dict(self.options(),target=self.frame_target.currentData()),self.mode,self.low_latency,self.auto_optimize.isChecked())
+    def save_language_choice(self,enabled):
+        settings=read_json(SETTINGS_FILE,{})
+        settings["translate"]=enabled
+        try:
+            write_json(SETTINGS_FILE,settings)
+        except OSError:
+            self.hud_status.setText(local("Cannot save preference","Не удалось сохранить выбор"))
+
+    def configure_hud(self):
+        if self.hud_worker:
+            self.hud_worker.area=self.scan_area.currentData()
+            self.hud_worker.language=self.ocr_lang.currentData()
+            self.hud_worker.translate=self.translate.isChecked()
+
+    def start_model_download(self):
+        self.download_button.setEnabled(False)
+        self.download=ModelDownload(APP_DIR)
+        self.download.progress.connect(lambda n:self.download_button.setText(f"EN → RU    {n}%"))
+        self.download.error.connect(self.model_error)
+        self.download.finished.connect(self.model_ready)
+        self.download.start()
+
+    def model_error(self,message):
+        self.hud_status.setText(message)
+        self.download_button.setText(local("Retry download","Повторить загрузку"))
+        self.download_button.setEnabled(True)
+
+    def model_ready(self):
+        ready=(APP_DIR/MODEL/"model/model.bin").is_file()
+        self.download_button.setVisible(not ready)
+        self.translate.setEnabled(ready)
+        if ready:
+            self.translate.setChecked(True)
+
+    def refresh_overlay(self):
+        enabled=self.osd.isChecked()
+        self.overlay.render_metrics(self.last_metrics,enabled)
+        if self.fullscreen:
+            self.fullscreen.overlay.render_metrics(self.last_metrics,enabled)
+
     def select_tesseract(self):
         path,_=QFileDialog.getOpenFileName(self,"Select Tesseract OCR executable / Выберите исполняемый файл Tesseract OCR","","Tesseract executable / Исполняемый файл Tesseract (*.exe)")
         if path:
@@ -1343,6 +1607,7 @@ class MainWindow(QMainWindow):
         self.hud_overlay.setText(text[:500])
         self.hud_overlay.setFixedWidth(min(self.preview.width()-24,440))
         self.hud_overlay.adjustSize()
+        self.hud_overlay.move(12,max(12,self.preview.height()-self.hud_overlay.height()-14))
         self.hud_overlay.setVisible(bool(text) and self.hud_enabled.isChecked() and self.signal_timeout.isActive())
         self.hud_overlay.raise_()
         if self.fullscreen and self.fullscreen.isVisible():
@@ -1359,7 +1624,7 @@ class MainWindow(QMainWindow):
             self.hud_overlay.clear()
             if self.worker and self.worker.isRunning() and (self.hud_worker is None or not self.hud_worker.isRunning()):
                 self.hud_worker=SmartHUDWorker(self.tesseract_path,self.ocr_lang.currentData())
-                self.hud_worker.text.connect(self.update_hud_text)
+                self.configure_hud(); self.hud_worker.text.connect(self.update_hud_text)
                 self.hud_worker.status.connect(self.update_hud_status)
                 self.hud_worker.start()
                 self.worker.hud_worker=self.hud_worker
@@ -1380,11 +1645,11 @@ class MainWindow(QMainWindow):
         self.hud_worker=None
         if self.hud_enabled.isChecked():
             self.hud_worker=SmartHUDWorker(self.tesseract_path,self.ocr_lang.currentData())
-            self.hud_worker.text.connect(self.update_hud_text)
+            self.configure_hud(); self.hud_worker.text.connect(self.update_hud_text)
             self.hud_worker.status.connect(self.update_hud_status)
             self.hud_worker.start()
         self.worker=CaptureWorker(self.device.value(),self.low_latency,self.auto_optimize.isChecked(),self.hud_worker)
-        self.worker.configure(self.options(),self.mode,self.low_latency,self.auto_optimize.isChecked())
+        self.worker.configure(dict(self.options(),target=self.frame_target.currentData()),self.mode,self.low_latency,self.auto_optimize.isChecked())
         self.worker.frame.connect(self.show_frame)
         self.worker.status.connect(self.set_status)
         self.worker.metrics.connect(self.update_metrics)
@@ -1409,12 +1674,16 @@ class MainWindow(QMainWindow):
     def reset_monitor(self):
         self.signal_timeout.stop()
         self.status.setText(local("No frames","Нет кадров") if self.worker else "●  OFFLINE")
-        self.status.setStyleSheet("color:#abb8cd")
+        self.status.setStyleSheet("color:#c2b6d8")
         self.preview.setText(self.standby)
         self.hud_overlay.clear()
         self.hud_overlay.hide()
         self.hud_text_label.setText("—")
         self.last_metrics = {}
+        self.strip_graph.set_data([],16.67)
+        self.chart.set_data([],16.67)
+        self.ai_state.setText(local("Ready","Готово"))
+        self.refresh_overlay()
         for metric in self.metric_labels.values():
             metric.setText("—")
         self.cuda_status_label.setText(self.cuda_idle)
@@ -1448,6 +1717,11 @@ class MainWindow(QMainWindow):
         if self.worker is None or self.sender() != self.worker:
             return
         self.last_metrics=m
+        self.refresh_overlay()
+        if "samples" in m:
+            self.chart.set_data(m["samples"],m["budget"])
+            self.strip_graph.set_data(m["samples"],m["budget"])
+            self.ai_state.setText(f"Neural  {m['neural']}%   ·   "+m["quality"].split(" / ")[0])
         for k,v in m.items():
             if k in self.metric_labels:self.metric_labels[k].setText(str(v))
         if "cuda" in m:
@@ -1493,8 +1767,9 @@ class MainWindow(QMainWindow):
         if self.signal_timeout.isActive():
             self.fullscreen.show_frame(self.preview.pixmap())
         self.fullscreen.hud_overlay.setVisible(not self.hud_overlay.isHidden())
-        self.fullscreen.set_hud_text(self.hud_overlay.text())
         self.fullscreen.showFullScreen()
+        self.fullscreen.set_hud_text(self.hud_overlay.text())
+        self.refresh_overlay()
     def pick_ls(self):
         path,_=QFileDialog.getOpenFileName(self,"Select Lossless Scaling / Выберите Lossless Scaling","","Applications (*.exe)")
         if path:
@@ -1520,9 +1795,13 @@ class MainWindow(QMainWindow):
             "privacy":{"automatic_upload":False,"contains_username":False,"contains_serial":False}}
         write_json(Path(path),payload); QMessageBox.information(self,"Benchmark","Saved locally / Сохранено локально. Nothing was uploaded / Ничего не отправлено в сеть. Передавайте файл поддержке только по своему желанию.")
     def keyPressEvent(self,e):
-        if e.key()==Qt.Key_F11:self.open_fullscreen()
+        if e.key()==Qt.Key_F8:self.osd.toggle()
+        elif e.key()==Qt.Key_F11:self.open_fullscreen()
         else:super().keyPressEvent(e)
     def closeEvent(self,e):
+        if self.download and self.download.isRunning():
+            self.download.requestInterruption()
+            self.download.wait()
         self.disconnect_capture()
         if self.fullscreen:self.fullscreen.close()
         e.accept()
@@ -1535,6 +1814,10 @@ def run_self_test():
         app.setStyle("Fusion")
         stage="MainWindow construction"
         window=MainWindow()
+        stage="Neural engine and offline translation runtime"
+        import ctranslate2, sentencepiece
+        assert ctranslate2.Translator and sentencepiece.SentencePieceProcessor
+        detail_table()
         stage="UI component validation"
         required=("preview","hud_overlay","hud_text_label","shader","metric_labels","latency","profiles_card")
         missing=[name for name in required if not hasattr(window,name)]
@@ -1572,9 +1855,9 @@ def run_self_test():
 
 def main():
     app=QApplication(sys.argv); app.setStyle("Fusion")
-    splash=QLabel("GtaUmerla  ·  0.4.0 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
+    splash=QLabel("GtaUmerla  ·  0.5.0 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
     splash.setWindowFlags(Qt.SplashScreen|Qt.FramelessWindowHint); splash.setAlignment(Qt.AlignCenter)
-    splash.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10152d,stop:0.55 #20213a,stop:1 #101d29);color:#75eed3;font:bold 22px 'Segoe UI';padding:48px;border:2px solid #418b81;border-radius:18px")
+    splash.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10152d,stop:0.55 #20213a,stop:1 #101d29);color:#75eed3;font:bold 22px 'Segoe UI';padding:48px;border:2px solid #d677ce;border-radius:18px")
     splash.show(); app.processEvents(); ensure_cuda_setup(); app.processEvents(); win=MainWindow()
     from PySide6.QtCore import QTimer
     QTimer.singleShot(800,splash.close); QTimer.singleShot(800,win.show)
