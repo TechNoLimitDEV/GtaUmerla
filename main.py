@@ -1262,29 +1262,45 @@ class MainWindow(QMainWindow):
 
 def run_self_test():
     """Exercise the packaged GUI and bundled OCR without starting capture or CUDA downloads."""
-    app=QApplication(["GtaUmerla","--self-test"])
-    app.setStyle("Fusion")
-    window=MainWindow()
-    required=("preview","hud_overlay","hud_text_label","shader","metric_labels","latency","profiles_card")
-    missing=[name for name in required if not hasattr(window,name)]
-    if missing:
-        raise RuntimeError("Missing UI components: "+", ".join(missing))
-    if window.shader.count()<7 or len(window.metric_labels)<8:
-        raise RuntimeError("Shader presets or performance metrics did not initialize.")
-    exe=window.tesseract_path
-    if not exe or not Path(exe).is_file():
-        raise RuntimeError("Bundled Tesseract executable was not found.")
-    tessdata=Path(exe).parent/"tessdata"
-    for language in ("eng","rus"):
-        if not (tessdata/(language+".traineddata")).is_file():
-            raise RuntimeError("Missing bundled OCR language model: "+language)
-    result=subprocess.run([exe,"--list-langs"],capture_output=True,text=True,
-        encoding="utf-8",errors="replace",timeout=20,check=True)
-    available={line.strip() for line in result.stdout.splitlines()}
-    if not {"eng","rus"}.issubset(available):
-        raise RuntimeError("Bundled OCR language self-test failed.")
-    window.close()
-    return 0
+    stage="QApplication"
+    try:
+        app=QApplication(["GtaUmerla","--self-test"])
+        app.setStyle("Fusion")
+        stage="MainWindow construction"
+        window=MainWindow()
+        stage="UI component validation"
+        required=("preview","hud_overlay","hud_text_label","shader","metric_labels","latency","profiles_card")
+        missing=[name for name in required if not hasattr(window,name)]
+        if missing:
+            raise RuntimeError("Missing UI components: "+", ".join(missing))
+        if window.shader.count()<7 or len(window.metric_labels)<8:
+            raise RuntimeError("Shader presets or performance metrics did not initialize.")
+        stage="Bundled Tesseract discovery"
+        exe=window.tesseract_path
+        if not exe or not Path(exe).is_file():
+            raise RuntimeError("Bundled Tesseract executable was not found.")
+        stage="OCR language model validation"
+        tessdata=Path(exe).parent/"tessdata"
+        for language in ("eng","rus"):
+            if not (tessdata/(language+".traineddata")).is_file():
+                raise RuntimeError("Missing bundled OCR language model: "+language)
+        stage="Tesseract executable self-test"
+        result=subprocess.run([exe,"--list-langs"],capture_output=True,text=True,
+            encoding="utf-8",errors="replace",timeout=20,check=True)
+        available={line.strip() for line in result.stdout.splitlines()}
+        if not {"eng","rus"}.issubset(available):
+            raise RuntimeError("Bundled OCR language self-test failed. Output: "+result.stdout[-500:])
+        stage="Window shutdown"
+        window.close()
+        return 0
+    except Exception as exc:
+        try:
+            (APP_DIR/"self_test.log").write_text(
+                f"Stage: {stage}\\nError: {type(exc).__name__}: {exc}\\n",
+                encoding="utf-8")
+        except Exception:
+            pass
+        raise
 
 
 def main():

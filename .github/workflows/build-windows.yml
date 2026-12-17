@@ -78,8 +78,16 @@ jobs:
       - name: Smoke-test packaged EXE / Проверить собранный EXE
         shell: pwsh
         run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $env:LOCALAPPDATA = Join-Path $PWD ".selftest-profile"
+          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
           & "$PWD\dist\GtaUmerla.exe" --self-test
-          if ($LASTEXITCODE -ne 0) { throw "Packaged EXE self-test failed: GUI or bundled OCR did not initialize." }
+          if ($LASTEXITCODE -ne 0) {
+            $log = Join-Path $env:LOCALAPPDATA "GtaUmerla\self_test.log"
+            if (Test-Path $log) { Get-Content $log }
+            else { Write-Host "Self-test exited before Python diagnostics were written." }
+            throw "Packaged EXE self-test failed: GUI or bundled OCR did not initialize."
+          }
 
       - name: Read release version / Прочитать версию релиза
         id: version
