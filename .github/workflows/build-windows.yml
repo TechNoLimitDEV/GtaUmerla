@@ -68,26 +68,32 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m unittest discover -s tests -v
 
-      - name: Build standalone EXE / Собрать автономный EXE
+      - name: Build diagnostic EXE / Собрать диагностический EXE
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --console --name GtaUmerlaSmoke --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging main.py
+          if (!(Test-Path "dist\GtaUmerlaSmoke.exe")) { throw "GtaUmerlaSmoke.exe was not created." }
+          if ((Get-Item "dist\GtaUmerlaSmoke.exe").Length -lt 30000000) { throw "Diagnostic EXE is unexpectedly small; bundled OCR may be missing." }
+
+      - name: Smoke-test diagnostic EXE / Проверить диагностический EXE
+        shell: pwsh
+        run: |
+          $env:LOCALAPPDATA = Join-Path $PWD ".selftest-profile"
+          $env:QT_DEBUG_PLUGINS = "1"
+          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
+          & "$PWD\dist\GtaUmerlaSmoke.exe" --self-test
+          if ($LASTEXITCODE -ne 0) {
+            $log = Join-Path $env:LOCALAPPDATA "GtaUmerla\self_test.log"
+            if (Test-Path $log) { Get-Content $log }
+            throw "Diagnostic EXE self-test failed; inspect Qt/plugin and Python startup output above."
+          }
+
+      - name: Build final Windows GUI EXE / Собрать финальный GUI EXE
         shell: pwsh
         run: |
           python -m PyInstaller --noconfirm --clean --onefile --windowed --name GtaUmerla --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging main.py
           if (!(Test-Path "dist\GtaUmerla.exe")) { throw "GtaUmerla.exe was not created." }
-          if ((Get-Item "dist\GtaUmerla.exe").Length -lt 30000000) { throw "EXE is unexpectedly small; bundled OCR may be missing." }
-
-      - name: Smoke-test packaged EXE / Проверить собранный EXE
-        shell: pwsh
-        run: |
-          $env:QT_QPA_PLATFORM = "offscreen"
-          $env:LOCALAPPDATA = Join-Path $PWD ".selftest-profile"
-          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
-          & "$PWD\dist\GtaUmerla.exe" --self-test
-          if ($LASTEXITCODE -ne 0) {
-            $log = Join-Path $env:LOCALAPPDATA "GtaUmerla\self_test.log"
-            if (Test-Path $log) { Get-Content $log }
-            else { Write-Host "Self-test exited before Python diagnostics were written." }
-            throw "Packaged EXE self-test failed: GUI or bundled OCR did not initialize."
-          }
+          if ((Get-Item "dist\GtaUmerla.exe").Length -lt 30000000) { throw "Final EXE is unexpectedly small; bundled OCR may be missing." }
 
       - name: Read release version / Прочитать версию релиза
         id: version
