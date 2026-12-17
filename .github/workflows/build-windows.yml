@@ -36,6 +36,19 @@ jobs:
           python -m pip install pyinstaller pillow
           python -c "import PySide6, cv2, numpy, psutil, pytesseract; from pip._internal.cli.main import main; print('Build imports OK')"
 
+      - name: Build WPF projector and headless capture host
+        shell: pwsh
+        run: |
+          $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $compiler /nologo /codepage:65001 /lib:"$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF" /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll /r:System.Web.Extensions.dll /resource:projector/Studio.xaml,ui.xaml /target:winexe /platform:x64 /optimize+ /out:Miami.exe projector/Studio.cs
+          if ($LASTEXITCODE -ne 0) { throw "WPF build failed" }
+          $test=Start-Process -FilePath "$PWD\Miami.exe" -ArgumentList "--test" -Wait -PassThru -RedirectStandardError "wpf-test.log"
+          if ($test.ExitCode -ne 0) { Get-Content wpf-test.log; throw "XAML smoke test failed" }
+          cmd /c engine\build.cmd
+          if ($LASTEXITCODE -ne 0) { throw "Capture host build failed" }
+          & .\dist\Capture\Capture.exe "$env:RUNNER_TEMP\libobs" --test
+          if ($LASTEXITCODE -ne 0) { throw "libobs ABI test failed" }
+
       - name: Bundle Tesseract OCR / Встроить Tesseract OCR
         shell: pwsh
         run: |
@@ -89,6 +102,12 @@ jobs:
           python -m PyInstaller --collect-all av --add-binary "$avlibs;av.libs" --noconfirm --clean --onedir --noupx --add-binary "capture_win.dll;." --add-binary "nis_win.dll;." --add-data "NIS/LICENSE.txt;NIS" --windowed --name GtaUmerla --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging --collect-all ctranslate2 --collect-all sentencepiece --collect-all cv2_enumerate_cameras --add-data "detail_weights.json;." main.py
           if ($LASTEXITCODE -ne 0) { throw "App build failed" }
           if (!(Test-Path "dist\GtaUmerla\_internal\PIL\_imaging*.pyd")) { throw "Missing Pillow extension" }
+
+          $ui="dist\GtaUmerla\_internal\projector"
+          New-Item -Type Directory -Path $ui -Force | Out-Null
+          Copy-Item Miami.exe $ui
+          Copy-Item dist\Capture $ui -Recurse
+          Copy-Item engine "$ui\source" -Recurse -Exclude "*.pyc"
 
       - name: Package Windows setup and test actual installed app
         id: binary
@@ -180,17 +199,11 @@ jobs:
           body: |
             ## GtaUmerla v${{ steps.version.outputs.version }} BETA
 
-            ![Miami Studio](https://raw.githubusercontent.com/TechNoLimitDEV/GtaUmerla/${{ github.sha }}/assets/themes.jpg)
+            **Встроенный захват libobs · WPF**. Закройте OBS и Streamlabs, выберите карту и нажмите «Начать захват». При первом запуске потребуется интернет для загрузки официального архива OBS 32.0.4 (176 МиБ). Приложение проверяет SHA-256 и использует библиотеки локально. Открывать OBS Studio не требуется.
 
-            ### Русский
-            Скачайте **GtaUmerla-Launcher.exe** и **GtaUmerla-Portable.zip** в одну папку. Запустите лаунчер или распакуйте ZIP целиком и откройте GtaUmerla.exe. При обновлении сохраните папку Data.
+            Вход по умолчанию использует режим драйвера. Для ручной настройки выберите разрешение, FPS, формат, цвет и буферизацию. F11 открывает проектор. Выберите эффект WebGPU и включите A/B для сравнения. Выход 1080p SDR. Режим --classic оставляет доступ к прежним инструментам.
 
-            - Выбор источника и три оформления. Поиск через DirectShow и Media Foundation, ручной ввод имени, выбор разрешения, FPS и формата драйвера.
-            - WebGPU с приоритетом Direct3D 12, 18 дополнительных эффектов, сравнение A/B и демо без карты. При недоступности WebGPU остаётся базовая обработка CUDA/CPU.
-            - F10 открывает чистое окно для внешнего Lossless Scaling. Настройте LSFG в самом LS. Обработка до 1080p, масштабирование NIS до 4K.
-
-            ### English
-            Download the launcher and portable ZIP together, or extract the entire ZIP and run GtaUmerla.exe. This beta adds native device enumeration, driver modes, WebGPU grading, three home themes, silent video playback and a clean output window for external Lossless Scaling.
+            Windows x64 · Integrated libobs capture, WPF projector and 18 WebGPU looks. Internet required on first start. The GPL capture helper ships with its source and license. [OBS Studio](https://github.com/obsproject/obs-studio/tree/32.0.4).
 
             [Инструкция / Guide](https://github.com/TechNoLimitDEV/GtaUmerla#readme) · [Issues](https://github.com/TechNoLimitDEV/GtaUmerla/issues)
 

@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QMainWindow, QWidget, QLab
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
-APP_VERSION = "0.7.0 BETA"
+APP_VERSION = "0.8.0 BETA"
 PORTABLE = getattr(sys,"frozen",False) and Path(sys.executable).with_name("portable.txt").is_file()
 if PORTABLE:
     APP_DIR=Path(sys.executable).parent/"Data"
@@ -2577,6 +2577,10 @@ def run_self_test():
 
 
 def main():
+    if sys.platform=="win32" and "--classic" not in sys.argv:
+        from obs_projector import run
+        run(resource_path(""),APP_DIR)
+        return
     configure_compositor(os.environ)
     app=QApplication(sys.argv)
     app.setStyle("Fusion")
