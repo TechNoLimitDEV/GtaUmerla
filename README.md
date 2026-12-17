@@ -1,72 +1,63 @@
-# GtaUmerla
+<div align="center">
 
-**0.4.0 BETA · Neon Visual Enhancement Studio / Неоновая студия улучшения изображения**
+# GtaUmerla · Miami Studio
 
-[![Latest Beta](https://img.shields.io/github/v/release/TechNoLimitDEV/GtaUmerla?include_prereleases&label=beta)](https://github.com/TechNoLimitDEV/GtaUmerla/releases)
-[![Build](https://github.com/TechNoLimitDEV/GtaUmerla/actions/workflows/build-windows.yml/badge.svg)](https://github.com/TechNoLimitDEV/GtaUmerla/actions)
+**PS5 → HDMI → Windows** · Изображение, субтитры и мониторинг в одном окне
 
-**Official download / Официальная загрузка:** [GitHub Releases — download GtaUmerla.exe / Релизы — скачать GtaUmerla.exe](https://github.com/TechNoLimitDEV/GtaUmerla/releases)
+[![Windows release](https://img.shields.io/github/v/release/TechNoLimitDEV/GtaUmerla?include_prereleases&label=Windows%20x64&color=ef73bd&style=for-the-badge)](https://github.com/TechNoLimitDEV/GtaUmerla/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/TechNoLimitDEV/GtaUmerla/build-windows.yml?branch=main&label=Windows%20build&style=for-the-badge)](https://github.com/TechNoLimitDEV/GtaUmerla/actions)
 
-> **Download rule / Правило загрузки:** users must download the ready-to-run EXE only from GitHub Releases. Do not use repository ZIP/source archives or Actions artifacts. / Пользователям нужно скачивать готовый EXE только из GitHub Releases. Не используйте ZIP с исходниками или артефакты Actions.
+**[Скачать GtaUmerla.exe · Download](https://github.com/TechNoLimitDEV/GtaUmerla/releases)**　·　[English](#english)　·　[Помощь](https://github.com/TechNoLimitDEV/GtaUmerla/issues)
+
+![Окно Miami Studio с панелью нейрообработки и шейдеров](assets/miami-studio.png)
+
+</div>
+
+## Быстрый старт
+
+1. Подключите PS5 к HDMI-входу карты захвата, а карту к компьютеру с Windows 11 x64. Для минимальной задержки выведите изображение на телевизор через HDMI passthrough.
+2. В [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) откройте последний релиз и скачайте **GtaUmerla.exe** из Assets. ZIP с исходниками и артефакты Actions для запуска не нужны.
+3. Выберите номер устройства и нажмите **Подключить HDMI**. Дождитесь LIVE. Начните с Clean HDR Lite или Performance. Сравните результат с оригиналом в режиме A/B.
+
+## Что нового в 0.5.0 BETA
+
+| Раздел | Что попробовать |
+| --- | --- |
+| **Картинка** | Ползунок «Шум и детали» регулирует локальную нейросетевую коррекцию яркости. При 0% фильтр отключён. Семь пресетов меняют цвет и эффекты. |
+| **Smart HUD** | Выберите задания и субтитры, только нижнюю часть экрана или весь кадр. Символ ◆ отмечает вероятную цель задания. |
+| **GPU / FPS** | Включите оверлей клавишей **F8**. Розовая линия показывает бюджет обработки. График хранит до 120 замеров. |
+| **Профили** | Сохраните настройки, экспортируйте пресет, настройте запуск Lossless Scaling или проверьте обновления. |
+
+### Перевод английской речи по субтитрам
+
+Включите английские субтитры в игре. В **Smart HUD** выберите **English**, нажмите **Скачать Argos · 196 МБ** и дождитесь проверки SHA-256. Переключатель **Локальный перевод · EN → RU** включится после загрузки. Перевод работает без интернета. Приложение читает видимый текст и не распознаёт звук. При пропусках попробуйте «Только субтитры» и увеличьте шрифт в игре.
+
+Tesseract с английскими и русскими моделями входит в EXE. [Модель Argos EN → RU](https://community.libretranslate.com/t/new-argos-model-en-ru-and-ru-en/872/) хранится в `%LOCALAPPDATA%\GtaUmerla\translate-en_ru-1_9`. Кадры и распознанные строки обрабатываются локально. Загрузка модели, проверка релизов и необязательная установка CUDA используют интернет.
+
+### Производительность
+
+- **F11** открывает полноэкранный режим. **Esc** или **F11** возвращают в студию. **F8** работает в обоих режимах.
+- Цель 30, 45 или 60 FPS задаёт бюджет **обработки**. Режим «Авто» использует частоту карты захвата. Отображаемый FPS относится к приложению. Вход ограничен 1080p60.
+- При перегрузке адаптивный режим снижает эффекты и с уровня L2 приостанавливает нейрофильтр. С запасом времени качество возвращается. Для слабых ПК начните с Performance и 0% нейрообработки.
+- CUDA 12 для поддерживаемых NVIDIA устанавливается по желанию. CPU доступен и на AMD/Intel. Нейрофильтр и перевод работают на CPU. Генерацией кадров LSFG занимается отдельное приложение Lossless Scaling.
+- Программа обрабатывает захваченное видео без изменения файлов игры и настроек PS5. Она не восстанавливает скрытую геометрию сцены. OCR и перевод могут ошибаться.
+
+### Обновления и поддержка
+
+Начиная с 0.4.0 сборки 2 приложение проверяет GitHub Releases при запуске и каждые 15 минут. Установку запускаете вы. [Версия 0.4.0](https://github.com/TechNoLimitDEV/GtaUmerla/releases/tag/v0.4.0) доступна для отката.
+
+[GitHub Issues](https://github.com/TechNoLimitDEV/GtaUmerla/issues) · [Telegram](https://t.me/Sokratsq). Укажите версию Windows, модель карты захвата, GPU, драйвер и шаги воспроизведения. Уберите личные данные со скриншотов.
 
 ---
 
 ## English
 
-GtaUmerla is a Windows visual-enhancement companion for a PS5 HDMI capture setup. It processes the captured image on the PC, provides lightweight color and glow presets, Smart HUD OCR, live performance metrics and optional Lossless Scaling launch/profile helpers.
+**Miami Studio 0.5.0 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Connect the card, select the device index and click **Connect HDMI**. Use HDMI passthrough to a TV for the lowest input latency.
 
-### 0.4.0 highlights
-- Build 2 checks public GitHub Releases at startup and every 15 minutes, including betas. Use Profiles to check manually. The banner opens the official release page, with options to defer or skip a build. Installation is manual.
-- Redesigned Neon Miami desktop interface with a live preview, tabbed controls, shader presets, Smart HUD and GPU dashboard.
-- Seven lightweight shader presets: Clean HDR Lite, Cinematic Lite, Neon Night Lite, Vice City Lite, Soft Bloom Lite, Sharp Clarity and Performance.
-- Smart HUD includes Tesseract OCR 5.5.3 and English/Russian fast language models inside the EXE. No separate OCR installation is needed.
-- Optional NVIDIA CUDA 12 runtime setup on first launch, installed into the current user's app folder. No system-wide CUDA Toolkit or admin rights are required.
-- Automatic CPU fallback when CUDA is unavailable or VRAM headroom is low. Shader presets remain available on NVIDIA, AMD and Intel through CPU processing.
-- Custom app icon, bilingual interface labels, fullscreen preview, low-latency capture option and live frame-time metrics.
+- **Image** offers seven presets and a CPU neural filter for detail and noise. Set strength to zero to bypass it. The network is trained on procedural edges and noise. Its weights and [training script](tools/train_detail.py) are included in this repository.
+- **Smart HUD** uses bundled English and Russian OCR. For offline English-to-Russian subtitles choose English and download the optional Argos model once (196 MB, SHA-256 checked). Frames and recognized text stay on your PC. Text recognition and translations may be inaccurate.
+- **GPU / FPS** shows processing time for up to 120 frames. **F8** toggles telemetry. **F11** toggles fullscreen and **Esc** exits it. Adaptive quality can suspend the neural filter under sustained load. FPS describes app throughput, independent of console or LSFG frame rates.
+- **Profiles** manages presets, optional Lossless Scaling helpers and release checks. GitHub checks run at startup and every 15 minutes. Updates require manual installation.
+- Capture is capped at 1080p60. Optional CUDA setup is available for compatible NVIDIA systems. CPU processing works without CUDA. The app does not modify the game or console. Lossless Scaling handles frame generation.
 
-### Download and run
-1. Open the [Releases page](https://github.com/TechNoLimitDEV/GtaUmerla/releases).
-2. Download **GtaUmerla.exe** from the Assets section of the latest beta release.
-3. Run the EXE on Windows 11. Smart HUD OCR is already bundled.
-4. On a compatible NVIDIA PC, accept the first-run CUDA setup if you want GPU acceleration. Internet access is required for that optional download.
-
-### Important limitations
-- The app processes the HDMI capture feed; it does not inject code into GTA VI, modify game files or change PS5 graphics settings.
-- Screen-space effects cannot create true game geometry, dynamic lighting or depth-aware shadows.
-- Lossless Scaling performs LSFG frame generation. GtaUmerla stores preferences and can launch Lossless Scaling; it does not replace the LSFG engine.
-- Fullscreen is a fullscreen preview of the captured signal, not HDMI passthrough. For lowest input lag, connect the capture card's HDMI passthrough directly to the TV.
-- Performance depends on the capture device, CPU, GPU, driver and selected effects. A 4 GB GPU should start with Performance or Clean HDR Lite.
-
-### Support
-Report bugs and GPU compatibility feedback through [Telegram support](https://t.me/Sokratsq) or [GitHub Issues](https://github.com/TechNoLimitDEV/GtaUmerla/issues). Include Windows version, GPU model/VRAM, driver version and a short description. Do not attach private account information.
-
----
-
-## Русский
-
-GtaUmerla — приложение-компаньон для Windows и PS5 с HDMI-картой захвата. Оно обрабатывает изображение, поступающее с карты захвата на ПК, добавляет лёгкие цветовые и световые пресеты, распознаёт видимый игровой текст через Smart HUD, показывает метрики производительности и помогает запускать Lossless Scaling с сохранёнными настройками.
-
-### Главное в версии 0.4.0
-- Сборка 2 проверяет публичные релизы GitHub при запуске и каждые 15 минут, включая бета-версии. Ручная проверка доступна во вкладке «Профили». Можно открыть страницу релиза, отложить обновление или пропустить сборку. Установка выполняется вручную.
-- Полностью обновлённый интерфейс Neon Miami: предпросмотр, вкладки настроек, пресеты шейдеров, Smart HUD и мониторинг GPU.
-- Семь лёгких пресетов: Clean HDR Lite, Cinematic Lite, Neon Night Lite, Vice City Lite, Soft Bloom Lite, Sharp Clarity и Performance.
-- Smart HUD уже содержит Tesseract OCR 5.5.3 и английскую/русскую fast-модели внутри EXE. Отдельно устанавливать OCR не нужно.
-- При первом запуске на совместимой NVIDIA можно автоматически установить CUDA 12 runtime в папку пользователя. Системный CUDA Toolkit и права администратора не нужны.
-- Автоматический переход на CPU, если CUDA недоступна или свободной VRAM недостаточно. Шейдеры доступны на NVIDIA, AMD и Intel через CPU.
-- Собственная иконка приложения, двуязычные подписи, полноэкранный предпросмотр, режим снижения задержки и метрики времени кадра.
-
-### Скачать и запустить
-1. Откройте [страницу Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases).
-2. В разделе Assets последнего beta-релиза скачайте **GtaUmerla.exe**.
-3. Запустите EXE в Windows 11. Smart HUD OCR уже встроен.
-4. На совместимой NVIDIA-системе при первом запуске можно согласиться на настройку CUDA. Для необязательной загрузки компонентов нужен интернет.
-
-### Важные ограничения
-- Программа обрабатывает HDMI-сигнал карты захвата; она не внедряется в GTA VI, не меняет файлы игры и не меняет настройки графики PS5.
-- Экранные эффекты не создают настоящую геометрию, динамическое освещение или тени с учётом глубины.
-- Генерацию кадров LSFG выполняет Lossless Scaling. GtaUmerla сохраняет предпочтения и может запускать Lossless Scaling, но не заменяет его движок.
-- Полноэкранный режим — это полноэкранный предпросмотр захваченного сигнала, а не HDMI passthrough. Для минимальной задержки подключите HDMI passthrough карты захвата напрямую к телевизору.
-- Производительность зависит от карты захвата, процессора, видеокарты, драйвера и эффектов. На GPU с 4 ГБ VRAM начните с Performance или Clean HDR Lite.
-
-### Поддержка
-Сообщайте об ошибках и совместимости видеокарт через [Telegram поддержки](https://t.me/Sokratsq) или [GitHub Issues](https://github.com/TechNoLimitDEV/GtaUmerla/issues). Укажите Windows, модель GPU и объём VRAM, версию драйвера и краткое описание проблемы. Не отправляйте личные данные аккаунтов.
+[Report an issue](https://github.com/TechNoLimitDEV/GtaUmerla/issues) with your Windows version, capture card, GPU, driver and reproduction steps. Omit personal information.
