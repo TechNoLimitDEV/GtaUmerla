@@ -1,10 +1,10 @@
-# GtaUmerla 0.2.0 BETA
+# GtaUmerla 0.3.0 BETA
 
 **A console visual enhancement studio for PS5 and other consoles through HDMI capture.**
 
-[Download latest EXE](https://github.com/TechNoLimitDEV/GtaUmerla/releases/latest/download/GtaUmerla.exe) · [All releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) · [Русская документация](README_RU.md)
+[Download latest EXE](https://github.com/TechNoLimitDEV/GtaUmerla/releases) · [All releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) · [Русская документация](README_RU.md)
 
-> **PUBLIC BETA.** NVIDIA GPUs only; AMD is not supported yet. Bug reports, suggestions and GPU compatibility requests: [support Telegram](https://t.me/Sokratsq).
+> **PUBLIC BETA.** Shader presets work on NVIDIA, AMD and Intel through the safe CPU backend. Optional CUDA acceleration is NVIDIA-only. Bug reports, suggestions and GPU compatibility requests: [support Telegram](https://t.me/Sokratsq).
 
 ## Installation
 
@@ -15,12 +15,12 @@
 
 Install capture-card drivers separately. Smart HUD requires Tesseract OCR. Lossless Scaling is a separate application.
 
-## 0.2.0 BETA features
+## 0.3.0 BETA features
 
-- **NVIDIA Performance Engine:** optional CuPy CUDA and OpenCV CUDA acceleration, GPU/temperature/VRAM monitoring.
+- ****NVIDIA Performance Engine:** optional CUDA 12 backend; compatible components are installed into the current user's app folder on first EXE launch.
 - **Adaptive Quality:** reduces effect load when frame processing exceeds its time budget and restores quality when headroom returns.
 - **Smart HUD:** reads visible on-screen text, highlights lines that resemble game objectives and overlays them on the preview.
-- Vice City, Natural, Cinematic, Night Drive and Performance profiles.
+- Lightweight Clean HDR Lite, Cinematic Lite, Neon Night Lite, Vice City Lite, Soft Bloom Lite, Sharp Clarity and Performance shader presets.
 - Bloom, Glow, Shadow Lift, Sharpening, Fog, Film Grain and Vignette.
 - Original / Processed / A-B, fullscreen preview and Low Input Lag.
 - Save, import and export presets.
@@ -34,6 +34,8 @@ pip install -r requirements-gpu.txt
 python main.py
 \`\`\`
 A compatible NVIDIA GPU and CUDA 12.x runtime are required. Check **Backend** and **CUDA use**. Detecting an NVIDIA GPU does not mean CUDA is active.
+
+Bloom is computed on a downsampled image (maximum working dimension 640 px). CUDA automatically disables itself when free VRAM falls below a safety threshold and the app falls back to CPU. This reduces memory pressure but cannot promise identical FPS on every PC.
 
 Adaptive quality controls GtaUmerla's processing load; it does not change PS5 graphics settings. App FPS is the capture/processing rate, not PS5 internal game FPS or LSFG output FPS.
 

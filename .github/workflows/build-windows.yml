@@ -38,15 +38,7 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Build standalone EXE / Собрать автономный EXE
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name GtaUmerla --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract main.py
-
-      - name: Upload Windows EXE / Загрузить EXE
-        uses: actions/upload-artifact@v4
-        with:
-          name: GtaUmerla-Windows-x64
-          path: dist/GtaUmerla.exe
-          if-no-files-found: error
-          retention-days: 30
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name GtaUmerla --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging main.py
 
       - name: Read release version / Прочитать версию релиза
         id: version
@@ -75,10 +67,10 @@ jobs:
           body: |
             ## GtaUmerla ${{ steps.version.outputs.version }} BETA
 
-            **EN:** Download `GtaUmerla.exe` below. This public beta supports NVIDIA GPUs only. AMD is not supported yet. Smart HUD requires a separate Tesseract OCR installation. CUDA acceleration is optional and requires a compatible CUDA runtime; otherwise the app safely falls back to CPU.
+            **EN:** Download `GtaUmerla.exe` from this GitHub Release only. Lightweight shader presets work on NVIDIA, AMD and Intel systems through the CPU fallback. NVIDIA CUDA 12 acceleration is optional and can be installed locally on first launch when the driver is compatible. Smart HUD requires a separate Tesseract OCR installation.
 
-            **RU:** Скачайте `GtaUmerla.exe` ниже. Эта публичная бета поддерживает только видеокарты NVIDIA; AMD пока не поддерживается. Для Smart HUD отдельно установите Tesseract OCR. CUDA-ускорение опционально и требует совместимого CUDA runtime; если CUDA недоступна, приложение переключается на CPU.
+            **RU:** Скачивайте `GtaUmerla.exe` только из этого GitHub Release. Лёгкие шейдеры работают на системах NVIDIA, AMD и Intel через CPU fallback. Опциональное ускорение NVIDIA CUDA 12 может быть установлено локально при первом запуске, если драйвер совместим. Для Smart HUD отдельно установите Tesseract OCR.
           draft: false
-          prerelease: false
+          prerelease: true
           make_latest: true
           files: dist/GtaUmerla.exe

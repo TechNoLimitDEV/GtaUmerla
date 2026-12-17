@@ -8,9 +8,9 @@
 [![Latest Release](https://img.shields.io/github/v/release/TechNoLimitDEV/GtaUmerla?include_prereleases&label=latest%20beta)](https://github.com/TechNoLimitDEV/GtaUmerla/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**0.2.0 BETA · NVIDIA ONLY / ТОЛЬКО NVIDIA**
+**0.3.0 BETA · NVIDIA ONLY / ТОЛЬКО NVIDIA**
 
-[Download latest EXE / Скачать последнюю версию](https://github.com/TechNoLimitDEV/GtaUmerla/releases/latest/download/GtaUmerla.exe) · [All releases / Все версии](https://github.com/TechNoLimitDEV/GtaUmerla/releases)
+[Download latest EXE / Скачать последнюю версию](https://github.com/TechNoLimitDEV/GtaUmerla/releases) · [All releases / Все версии](https://github.com/TechNoLimitDEV/GtaUmerla/releases)
 
 </div>
 
@@ -24,14 +24,14 @@ GtaUmerla — Windows-компаньон для HDMI-захвата с PS5 и э
 
 ### Скачать и запустить
 
-1. Нажмите **[Скачать GtaUmerla.exe](https://github.com/TechNoLimitDEV/GtaUmerla/releases/latest/download/GtaUmerla.exe)**.
+1. Нажмите **[Скачать GtaUmerla.exe](https://github.com/TechNoLimitDEV/GtaUmerla/releases)**.
 2. Запустите EXE в Windows 11 — Python устанавливать не нужно.
 3. Подключите PS5 к HDMI IN карты захвата, а HDMI OUT/Passthrough — к телевизору.
 4. В GtaUmerla выберите устройство и нажмите **Connect / Подключить**.
 
 Драйвер карты захвата устанавливается отдельно. Для Smart HUD нужен Tesseract OCR. Lossless Scaling также является отдельной программой.
 
-### Возможности 0.2.0 BETA
+### Возможности 0.3.0 BETA
 
 - **NVIDIA Performance Engine:** опциональный CUDA backend через CuPy, CUDA-операции OpenCV, мониторинг GPU, температуры и VRAM.
 - **Adaptive Quality:** автоматическое снижение тяжёлых эффектов при превышении времени обработки кадра и восстановление качества при появлении запаса.
@@ -65,18 +65,18 @@ Lossless Scaling в этой бета-версии можно запустить
 
 GtaUmerla is a Windows companion for PS5 HDMI capture and screen-space image post-processing. Tune color, glow, sharpness and visual effects, compare the original feed with the processed image, and monitor performance.
 
-> **PUBLIC BETA.** NVIDIA GPUs only; AMD is not supported yet. Bug reports, suggestions and GPU compatibility requests: [support](https://t.me/Sokratsq).
+> **PUBLIC BETA.** Shader presets work on NVIDIA, AMD and Intel through the safe CPU backend. Optional CUDA acceleration is NVIDIA-only. Bug reports, suggestions and GPU compatibility requests: [support](https://t.me/Sokratsq).
 
 ### Download and launch
 
-1. Click **[Download GtaUmerla.exe](https://github.com/TechNoLimitDEV/GtaUmerla/releases/latest/download/GtaUmerla.exe)**.
+1. Click **[Download GtaUmerla.exe](https://github.com/TechNoLimitDEV/GtaUmerla/releases)**.
 2. Run the EXE on Windows 11 — Python is not required.
 3. Connect PS5 to the capture card HDMI IN and connect HDMI OUT/Passthrough to your TV.
 4. Select the capture device in GtaUmerla and click **Connect / Подключить**.
 
 Capture-card drivers are installed separately. Smart HUD requires Tesseract OCR. Lossless Scaling is a separate application.
 
-### 0.2.0 BETA features
+### 0.3.0 BETA features
 
 - **NVIDIA Performance Engine:** optional CuPy CUDA backend, OpenCV CUDA operations, GPU/temperature/VRAM monitoring.
 - **Adaptive Quality:** reduces expensive effects when frame processing exceeds its time budget and restores quality when headroom returns.

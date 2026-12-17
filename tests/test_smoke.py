@@ -1,6 +1,9 @@
 import unittest
 import numpy as np
-from main import effects, AdaptiveQualityController, summarize_hud_text, NvidiaPerformanceEngine
+from main import (
+    effects, bloom_overlay, AdaptiveQualityController, summarize_hud_text,
+    NvidiaPerformanceEngine, SHADER_PRESETS, cuda_driver_supported, gpu_tier
+)
 
 class EffectsSmokeTest(unittest.TestCase):
     def test_effects_keep_frame_shape(self):
@@ -8,6 +11,21 @@ class EffectsSmokeTest(unittest.TestCase):
         out=effects(frame,{"lut":"Vice City","grade":35,"contrast":110,"saturation":120,"bloom":30,"glow":20,"shadow":20,"sharpen":20,"fog":10,"grain":5,"vignette":10},np.random.default_rng(1))
         self.assertEqual(out.shape,frame.shape)
         self.assertEqual(out.dtype,np.uint8)
+
+    def test_bloom_overlay_keeps_frame_shape_and_type(self):
+        frame=np.full((1080,1920,3),220,dtype=np.uint8)
+        overlay=bloom_overlay(frame)
+        self.assertEqual(overlay.shape,frame.shape)
+        self.assertEqual(overlay.dtype,np.uint8)
+
+    def test_all_shader_presets_are_lightweight(self):
+        self.assertGreaterEqual(len(SHADER_PRESETS),6)
+        for name,opts in SHADER_PRESETS.items():
+            self.assertEqual(opts.get("grain",0),0,name)
+            self.assertEqual(opts.get("fog",0),0,name)
+            self.assertLessEqual(opts.get("bloom",0),16,name)
+            self.assertLessEqual(opts.get("glow",0),12,name)
+            self.assertLessEqual(opts.get("sharpen",0),32,name)
 
     def test_engine_has_safe_cpu_or_cuda_path(self):
         engine=NvidiaPerformanceEngine()
@@ -30,6 +48,15 @@ class EffectsSmokeTest(unittest.TestCase):
         controller=AdaptiveQualityController()
         controller.level=3
         self.assertEqual(controller.observe(40,16.67,False),0)
+
+    def test_cuda_driver_guard(self):
+        self.assertTrue(cuda_driver_supported({"driver":"528.33"}))
+        self.assertTrue(cuda_driver_supported({"driver":"551.76"}))
+        self.assertFalse(cuda_driver_supported({"driver":"527.99"}))
+        self.assertFalse(cuda_driver_supported({"driver":"unknown"}))
+
+    def test_unknown_gpu_tier_is_safe(self):
+        self.assertEqual(gpu_tier({}),"entry")
 
     def test_hud_detects_possible_objective_text(self):
         result=summarize_hud_text("MISSION OBJECTIVE\nGo to the safehouse")

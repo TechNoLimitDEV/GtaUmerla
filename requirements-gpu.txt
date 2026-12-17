@@ -1,4 +1,4 @@
-# Optional NVIDIA CUDA acceleration for source installs (CUDA 12.x).
-# Standard EXE remains usable without this optional package.
+# Optional CUDA 12 acceleration for source installs / Опциональное CUDA 12-ускорение для установки из исходников
+# Official Windows EXE offers a per-user first-run installer / Официальный EXE предлагает установку в профиль пользователя при первом запуске
 -r requirements.txt
-cupy-cuda12x>=13.3,<14
+cupy-cuda12x[ctk]>=13.3,<14

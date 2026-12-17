@@ -1,4 +1,4 @@
-import sys, os, json, time, subprocess, shutil, threading, re
+import sys, os, json, time, subprocess, shutil, threading, re, importlib, contextlib
 from pathlib import Path
 from datetime import datetime, timezone
 from collections import deque
@@ -20,11 +20,14 @@ from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
-    QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea)
+    QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
 APP_VERSION = "0.2.0 BETA"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GtaUmerla"
 APP_DIR.mkdir(parents=True, exist_ok=True)
+CUDA_RUNTIME_DIR = APP_DIR / "cuda_runtime"
+CUDA_STATE_FILE = APP_DIR / "cuda_setup.json"
+_CUDA_DLL_HANDLES = []
 PRESETS_FILE = APP_DIR / "presets.json"
 SETTINGS_FILE = APP_DIR / "settings.json"
 LS_PROFILE_FILE = APP_DIR / "lossless_scaling_profile.json"
@@ -36,6 +39,16 @@ PROFILES = {
  "Cinematic": {"lut":"Cinematic","contrast":112,"saturation":105,"exposure":-3,"bloom":30,"glow":25,"shadow":20,"sharpen":38,"fog":12,"grain":12,"vignette":22},
  "Night Drive": {"lut":"Night Drive","contrast":112,"saturation":112,"exposure":5,"bloom":45,"glow":70,"shadow":48,"sharpen":40,"fog":20,"grain":4,"vignette":15},
  "Performance": {"lut":"Natural","contrast":103,"saturation":100,"exposure":0,"bloom":0,"glow":0,"shadow":0,"sharpen":25,"fog":0,"grain":0,"vignette":0}
+}
+
+SHADER_PRESETS = {
+ "Clean HDR Lite / Чистый HDR Lite": {"lut":"Natural","grade":30,"contrast":105,"saturation":108,"exposure":1,"bloom":10,"glow":5,"shadow":14,"sharpen":28,"fog":0,"grain":0,"vignette":4},
+ "Cinematic Lite / Кино Lite": {"lut":"Cinematic","grade":32,"contrast":108,"saturation":104,"exposure":-2,"bloom":12,"glow":8,"shadow":18,"sharpen":26,"fog":0,"grain":0,"vignette":12},
+ "Neon Night Lite / Неоновая ночь Lite": {"lut":"Night Drive","grade":35,"contrast":108,"saturation":112,"exposure":2,"bloom":14,"glow":12,"shadow":24,"sharpen":28,"fog":0,"grain":0,"vignette":10},
+ "Vice City Lite / Vice City Lite": {"lut":"Vice City","grade":38,"contrast":106,"saturation":118,"exposure":0,"bloom":12,"glow":8,"shadow":18,"sharpen":28,"fog":0,"grain":0,"vignette":8},
+ "Soft Bloom Lite / Мягкое свечение Lite": {"lut":"Natural","grade":28,"contrast":103,"saturation":105,"exposure":1,"bloom":16,"glow":6,"shadow":18,"sharpen":22,"fog":0,"grain":0,"vignette":5},
+ "Sharp Clarity / Чёткость": {"lut":"Natural","grade":25,"contrast":106,"saturation":102,"exposure":0,"bloom":0,"glow":0,"shadow":10,"sharpen":32,"fog":0,"grain":0,"vignette":0},
+ "Performance / Производительность": {"lut":"Natural","grade":20,"contrast":103,"saturation":100,"exposure":0,"bloom":0,"glow":0,"shadow":0,"sharpen":18,"fog":0,"grain":0,"vignette":0}
 }
 SLIDERS = [("contrast","Contrast / Контраст",50,160),("saturation","Saturation / Насыщенность",0,180),("exposure","Exposure / Экспозиция",-30,30),
  ("bloom","Bloom / Свечение",0,100),("glow","Headlight glow / Свечение фар",0,100),("shadow","Shadow lift / Осветление теней",0,100),
@@ -77,18 +90,150 @@ def detect_nvidia():
 
 def gpu_tier(gpu):
     v = int((gpu or {}).get("vram_mb", 0))
-    return "entry" if v and v <= 4096 else "balanced" if v <= 8192 else "high" if v <= 12288 else "ultra"
+    if v <= 4096: return "entry"
+    return "balanced" if v <= 8192 else "high" if v <= 12288 else "ultra"
+
+
+def cuda_driver_supported(gpu):
+    """CUDA 12.x on Windows requires a sufficiently recent NVIDIA driver."""
+    version = str((gpu or {}).get("driver", ""))
+    match = re.match(r"^\s*(\d+)\.(\d+)", version)
+    return bool(match and (int(match.group(1)), int(match.group(2))) >= (528, 33))
+
+
+def load_cuda_runtime():
+    """Load optional per-user CUDA components installed beside the app."""
+    global cp, cp_gaussian_filter
+    if cp is not None:
+        return True
+    if not CUDA_RUNTIME_DIR.exists():
+        return False
+    runtime_path = str(CUDA_RUNTIME_DIR)
+    if runtime_path not in sys.path:
+        sys.path.insert(0, runtime_path)
+    if os.name == "nt" and hasattr(os, "add_dll_directory"):
+        for directory in CUDA_RUNTIME_DIR.rglob("bin"):
+            try:
+                if any(directory.glob("*.dll")):
+                    _CUDA_DLL_HANDLES.append(os.add_dll_directory(str(directory)))
+            except OSError:
+                continue
+    try:
+        importlib.invalidate_caches()
+        cupy_module = importlib.import_module("cupy")
+        gaussian = importlib.import_module("cupyx.scipy.ndimage").gaussian_filter
+        if cupy_module.cuda.runtime.getDeviceCount() < 1:
+            return False
+        cp = cupy_module
+        cp_gaussian_filter = gaussian
+        return True
+    except Exception:
+        cp = None
+        cp_gaussian_filter = None
+        return False
+
+
+def install_cuda_runtime():
+    """Install CuPy and matching CUDA 12 components locally, without admin rights."""
+    if os.name != "nt":
+        return False, "Automatic CUDA setup is currently available in the Windows release only."
+    if not getattr(sys, "frozen", False):
+        return False, "Run the official Windows EXE for automatic setup, or install requirements-gpu.txt in a source environment."
+    if not detect_nvidia():
+        return False, "No NVIDIA GPU/driver was detected. The CPU shader backend remains available."
+    try:
+        from pip._internal.cli.main import main as pip_main
+    except Exception as exc:
+        return False, "Bundled package installer is unavailable: " + str(exc)
+    CUDA_RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = APP_DIR / "cuda_install.log"
+    args = [
+        "install", "--disable-pip-version-check", "--no-warn-script-location",
+        "--only-binary=:all:", "--upgrade", "--timeout", "20", "--retries", "2",
+        "--target", str(CUDA_RUNTIME_DIR), "cupy-cuda12x[ctk]>=13.3,<14"
+    ]
+    try:
+        with log_path.open("w", encoding="utf-8") as log:
+            with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+                result = pip_main(args)
+        if result != 0:
+            details = log_path.read_text(encoding="utf-8", errors="replace")[-2400:]
+            return False, "CUDA components could not be installed. CPU shaders are still available.\n\n" + details
+        if not load_cuda_runtime():
+            details = log_path.read_text(encoding="utf-8", errors="replace")[-1600:]
+            return False, "CUDA components were downloaded, but the runtime could not initialize. Check the NVIDIA driver.\n\n" + details
+        write_json(CUDA_STATE_FILE, {"status":"ready","package":"cupy-cuda12x[ctk]","cuda_family":"12.x"})
+        return True, "CUDA 12 runtime is ready. It was installed only in your GtaUmerla user folder."
+    except Exception as exc:
+        return False, "CUDA setup failed safely. CPU shaders remain available.\n\n" + str(exc)
+
+
+def ensure_cuda_setup(parent=None, force=False):
+    """First-run installer; it never changes the system-wide CUDA installation."""
+    if os.name != "nt":
+        return False
+    gpus = detect_nvidia()
+    if not gpus:
+        if force:
+            QMessageBox.information(parent, "CUDA / CUDA", "CUDA acceleration requires an NVIDIA GPU. The lightweight shaders work through the CPU fallback on other GPUs.")
+        return False
+    if load_cuda_runtime():
+        return True
+    state = read_json(CUDA_STATE_FILE, {})
+    if state.get("status") == "skipped" and not force:
+        return False
+    if not cuda_driver_supported(gpus[0]):
+        QMessageBox.information(
+            parent, "CUDA driver / Драйвер CUDA",
+            "Your NVIDIA driver is too old for CUDA 12. Update the NVIDIA driver first (Windows driver 528.33 or newer), then use the CUDA setup button.\n\n"
+            "Драйвер NVIDIA слишком старый для CUDA 12. Обновите драйвер (Windows 528.33 или новее), затем повторите настройку CUDA."
+        )
+        return False
+    answer = QMessageBox.question(
+        parent, "CUDA first-run setup / Первичная настройка CUDA",
+        "NVIDIA GPU detected. GtaUmerla can download matching CUDA 12 runtime components into your user profile. This is a large download and requires internet access, but no administrator rights or system-wide CUDA Toolkit installation. If skipped, lightweight shaders still work through CPU fallback.\n\n"
+        "Обнаружена NVIDIA. GtaUmerla может скачать компоненты CUDA 12 в папку пользователя. Это объёмная загрузка, нужен интернет, но права администратора и системная установка CUDA Toolkit не требуются. Если пропустить, лёгкие шейдеры продолжат работать через CPU.",
+        QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes
+    )
+    if answer != QMessageBox.Yes:
+        if not force:
+            write_json(CUDA_STATE_FILE, {"status":"skipped"})
+        return False
+    progress = QProgressDialog(
+        "Downloading and configuring CUDA 12 / Загрузка и настройка CUDA 12…",
+        "", 0, 0, parent
+    )
+    progress.setWindowTitle("GtaUmerla CUDA setup / Настройка CUDA")
+    progress.setCancelButton(None)
+    progress.setWindowModality(Qt.ApplicationModal)
+    progress.setMinimumDuration(0)
+    progress.show()
+    QApplication.processEvents()
+    ok, message = install_cuda_runtime()
+    progress.close()
+    if ok:
+        QMessageBox.information(parent, "CUDA ready / CUDA готова", message)
+        return True
+    write_json(CUDA_STATE_FILE, {"status":"failed","message":message[:500]})
+    QMessageBox.warning(
+        parent, "CUDA setup / Настройка CUDA",
+        message + "\n\nThe application will continue safely without CUDA. Retry with the CUDA setup button.\n"
+        "Приложение продолжит работу без CUDA. Повторить настройку можно кнопкой CUDA."
+    )
+    return False
 
 
 class NvidiaPerformanceEngine:
     """Optional CUDA image backend with a safe CPU fallback."""
     def __init__(self):
+        load_cuda_runtime()
         self.cupy_enabled = False
         self.opencv_cuda_enabled = False
         self.last_used_cuda = False
         self._filters = {}
+        self._frames_since_memory_check = 0
         try:
-            if cp is not None and cp.cuda.runtime.getDeviceCount() > 0:
+            if cp is not None and cp.cuda.runtime.getDeviceCount() > 0 and self._has_memory_headroom():
                 self.cupy_enabled = True
         except Exception:
             self.cupy_enabled = False
@@ -102,6 +247,19 @@ class NvidiaPerformanceEngine:
             self.opencv_cuda_enabled = False
         self.cuda_available = self.cupy_enabled or self.opencv_cuda_enabled
         self.backend_name = "CuPy CUDA / CUDA CuPy" if self.cupy_enabled else ("OpenCV CUDA / CUDA OpenCV" if self.opencv_cuda_enabled else "CPU adaptive fallback / CPU с адаптивным качеством")
+
+    def _has_memory_headroom(self):
+        try:
+            free_bytes, total_bytes = cp.cuda.runtime.memGetInfo()
+            minimum = max(512 * 1024 * 1024, int(total_bytes * 0.20))
+            return free_bytes >= minimum
+        except Exception:
+            return False
+
+    def _disable_cupy(self):
+        self.cupy_enabled = False
+        self.cuda_available = self.opencv_cuda_enabled
+        self.backend_name = "OpenCV CUDA / CUDA OpenCV" if self.opencv_cuda_enabled else "CPU safe fallback / Безопасная обработка CPU"
 
     def gaussian_blur(self, image, sigma):
         if self.opencv_cuda_enabled:
@@ -128,14 +286,22 @@ class NvidiaPerformanceEngine:
     def process(self, frame, opts, rng):
         self.last_used_cuda = False
         if self.cupy_enabled:
-            try:
-                result = effects_cupy(frame, opts)
-                self.last_used_cuda = True
-                return result
-            except Exception:
-                self.cupy_enabled = False
-                self.cuda_available = self.opencv_cuda_enabled
-                self.backend_name = "OpenCV CUDA / CUDA OpenCV" if self.opencv_cuda_enabled else "CPU adaptive fallback / CPU с адаптивным качеством"
+            self._frames_since_memory_check += 1
+            if self._frames_since_memory_check >= 60:
+                self._frames_since_memory_check = 0
+                try:
+                    cp.get_default_memory_pool().free_all_blocks()
+                except Exception:
+                    pass
+                if not self._has_memory_headroom():
+                    self._disable_cupy()
+            if self.cupy_enabled:
+                try:
+                    result = effects_cupy(frame, opts)
+                    self.last_used_cuda = True
+                    return result
+                except Exception:
+                    self._disable_cupy()
         return effects(frame, opts, rng, self)
 
 
@@ -161,11 +327,8 @@ def effects_cupy(frame, opts):
     bloom=float(opts.get("bloom",0))/100.0
     glow=float(opts.get("glow",0))/100.0
     if bloom or glow:
-        lum=.114*x[:,:,0]+.587*x[:,:,1]+.299*x[:,:,2]
-        bright=cp.maximum(lum-.76,0)
-        blurred=cp_gaussian_filter(x,sigma=(10,10,0))
-        mask=cp_gaussian_filter(bright,sigma=9)
-        x += blurred*mask[:,:,None]*(bloom*.32+glow*.42)
+        overlay = bloom_overlay(frame)
+        x += cp.asarray(overlay, dtype=cp.float32) / 255.0 * (bloom*.32+glow*.42)
     shadow=float(opts.get("shadow",0))/100.0
     if shadow:
         lum=.114*x[:,:,0]+.587*x[:,:,1]+.299*x[:,:,2]
@@ -312,6 +475,20 @@ class SmartHUDWorker(QThread):
                     self.status.emit(message)
                     self._last_message=message
 
+def bloom_overlay(image):
+    """Build a soft highlight halo at <=640px working size to cap temporary memory."""
+    h, w = image.shape[:2]
+    scale = min(1.0, 640.0 / max(w, h, 1))
+    sw, sh = max(1, int(w * scale)), max(1, int(h * scale))
+    small = cv2.resize(image, (sw, sh), interpolation=cv2.INTER_AREA) if (sw, sh) != (w, h) else image
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    bright = cv2.threshold(gray, 195, 255, cv2.THRESH_BINARY)[1]
+    blur = cv2.GaussianBlur(small, (0, 0), 2.2)
+    mask = cv2.GaussianBlur(bright, (0, 0), 2.0).astype(np.float32)[..., None] / 255.0
+    halo = np.clip(blur.astype(np.float32) * mask, 0, 255).astype(np.uint8)
+    return cv2.resize(halo, (w, h), interpolation=cv2.INTER_LINEAR) if (sw, sh) != (w, h) else halo
+
+
 def effects(frame, opts, rng, engine=None):
     out = frame.copy()
     lut = opts.get("lut","Natural")
@@ -334,11 +511,8 @@ def effects(frame, opts, rng, engine=None):
     bloom = opts.get("bloom",0)/100.0
     glow = opts.get("glow",0)/100.0
     if bloom or glow:
-        bright = cv2.threshold(cv2.cvtColor(out,cv2.COLOR_BGR2GRAY),195,255,cv2.THRESH_BINARY)[1]
-        blur = engine.gaussian_blur(out,10) if engine else cv2.GaussianBlur(out,(0,0),10)
-        mask_blur = engine.gaussian_blur(bright,9) if engine else cv2.GaussianBlur(bright,(0,0),9)
-        mask = mask_blur.astype(np.float32)[...,None]/255.0
-        out = np.clip(out.astype(np.float32)+blur.astype(np.float32)*mask*(bloom*.32+glow*.42),0,255).astype(np.uint8)
+        halo = bloom_overlay(out)
+        out = np.clip(out.astype(np.float32)+halo.astype(np.float32)*(bloom*.32+glow*.42),0,255).astype(np.uint8)
     shadow = opts.get("shadow",0)/100.0
     if shadow:
         lab=cv2.cvtColor(out,cv2.COLOR_BGR2LAB); l,a,b=cv2.split(lab); x=l.astype(np.float32)/255
@@ -418,6 +592,10 @@ class CaptureWorker(QThread):
             if not ok:
                 time.sleep(.004)
                 continue
+            if original.shape[1] > 1920 or original.shape[0] > 1080:
+                scale = min(1920.0 / original.shape[1], 1080.0 / original.shape[0])
+                original = cv2.resize(original, (int(original.shape[1] * scale), int(original.shape[0] * scale)), interpolation=cv2.INTER_AREA)
+            h, w = original.shape[:2]
             with self.lock:
                 opts=dict(self.opts)
                 mode=self.mode
@@ -541,7 +719,7 @@ class MainWindow(QMainWindow):
         self.rows={}
         self.fullscreen=None
         self.last_metrics={}
-        self.build_ui(); self.apply_profile("Natural")
+        self.build_ui(); self.apply_shader("Clean HDR Lite / Чистый HDR Lite")
     def panel(self):
         p=QFrame(); p.setObjectName("panel"); return p
     def build_ui(self):
@@ -599,13 +777,17 @@ class MainWindow(QMainWindow):
         imp=QPushButton("Import / Импорт"); imp.clicked.connect(self.import_preset); prow.addWidget(imp); pl.addLayout(prow); left.addWidget(prof)
         right=self.panel(); body.addWidget(right,2); rl=QVBoxLayout(right)
         title=QLabel("SHADER LAB / НАСТРОЙКА ЭФФЕКТОВ"); title.setObjectName("section"); rl.addWidget(title)
-        self.lut=QComboBox(); self.lut.addItems(["Natural","Vice City","Cinematic","Night Drive"]); self.lut.currentTextChanged.connect(self.push); rl.addWidget(self.lut)
+        self.shader=QComboBox(); self.shader.addItems(list(SHADER_PRESETS)+["Custom / Пользовательский"]); rl.addWidget(self.shader)
+        self.lut=QComboBox(); self.lut.addItems(["Natural","Vice City","Cinematic","Night Drive"]); self.lut.currentTextChanged.connect(self.push); self.lut.currentTextChanged.connect(self.mark_shader_custom); rl.addWidget(self.lut)
         auto=QPushButton("NVIDIA Auto Tune / Автонастройка NVIDIA · BETA / БЕТА"); auto.clicked.connect(self.auto_tune); rl.addWidget(auto)
+        cuda_button=QPushButton("CUDA Setup / Настроить CUDA"); cuda_button.clicked.connect(self.setup_cuda); rl.addWidget(cuda_button)
         scroll=QScrollArea(); scroll.setWidgetResizable(True); content=QWidget(); sl=QVBoxLayout(content)
         self.rows["grade"]=SliderRow("grade","Color grade / Цветокоррекция",0,100,35); sl.addWidget(self.rows["grade"]); self.rows["grade"].changed.connect(self.push)
         for key,label,lo,hi in SLIDERS:
             row=SliderRow(key,label,lo,hi,PROFILES["Natural"].get(key,0)); self.rows[key]=row; sl.addWidget(row); row.changed.connect(self.push)
         sl.addStretch(); scroll.setWidget(content); rl.addWidget(scroll,1)
+        self.shader.currentTextChanged.connect(self.apply_shader)
+        for row in self.rows.values(): row.changed.connect(self.mark_shader_custom)
         perf=self.panel(); pv=QVBoxLayout(perf); pt=QLabel("LIVE PERFORMANCE / ПРОИЗВОДИТЕЛЬНОСТЬ · APP METRICS / МЕТРИКИ"); pt.setObjectName("section"); pv.addWidget(pt)
         grid=QGridLayout(); self.metric_labels={}
         for i,(key,label) in enumerate([
@@ -625,18 +807,38 @@ class MainWindow(QMainWindow):
         pick=QPushButton("Select LS .exe / Выбрать LS .exe"); pick.clicked.connect(self.pick_ls); ll.addWidget(pick)
         launch=QPushButton("Launch LS / Запустить LS"); launch.clicked.connect(self.launch_ls); ll.addWidget(launch)
         apply=QPushButton("Save LS profile / Сохранить профиль LS"); apply.clicked.connect(self.save_ls); ll.addWidget(apply); root.addWidget(ls)
-        foot=QHBoxLayout(); foot.addWidget(QLabel("PUBLIC BETA / ПУБЛИЧНАЯ БЕТА · NVIDIA only / только NVIDIA · AMD not supported yet / AMD пока не поддерживается")); foot.addStretch()
+        foot=QHBoxLayout(); foot.addWidget(QLabel("PUBLIC BETA / ПУБЛИЧНАЯ БЕТА · Shaders work on any GPU / Шейдеры работают на любых GPU · NVIDIA CUDA optional / CUDA опциональна")); foot.addStretch()
         bench=QPushButton("Export anonymous stats / Экспорт обезличенной статистики"); bench.clicked.connect(self.export_benchmark); foot.addWidget(bench)
         support=QPushButton("Bug report / Сообщить об ошибке · GPU support / Поддержка видеокарт"); support.clicked.connect(lambda:__import__("webbrowser").open(TELEGRAM)); foot.addWidget(support)
         root.addLayout(foot)
-        note=QLabel("Screen-space effects cannot create true game lights, geometry or depth-aware shadows / Экранные эффекты не создают настоящую геометрию, освещение или тени с учётом глубины. App FPS is processing rate, not PS5 or LSFG FPS / FPS приложения — скорость обработки, а не FPS PS5 или LSFG. For lowest latency, connect capture-card HDMI passthrough directly to your TV / Для минимальной задержки подключите HDMI passthrough карты захвата напрямую к телевизору."); note.setObjectName("muted"); note.setWordWrap(True); root.addWidget(note)
+        note=QLabel("Lightweight shader presets use downsampled bloom and CPU fallback on any GPU; CUDA is optional for NVIDIA only / Лёгкие шейдеры используют уменьшенный Bloom и CPU fallback на любых GPU; CUDA опциональна и доступна только для NVIDIA. App FPS is processing rate, not PS5 or LSFG FPS / FPS приложения — скорость обработки, а не FPS PS5 или LSFG. For lowest latency, connect capture-card HDMI passthrough directly to your TV / Для минимальной задержки подключите HDMI passthrough карты захвата напрямую к телевизору."); note.setObjectName("muted"); note.setWordWrap(True); root.addWidget(note)
         host=QWidget(); host.setLayout(root); self.setCentralWidget(host)
     def gpu_text(self):
-        if not self.gpu:return "NVIDIA GPU not detected / Видеокарта NVIDIA не обнаружена · AMD unsupported in beta / AMD пока не поддерживается"
+        if not self.gpu:return "NVIDIA CUDA optional · CPU shaders available / CUDA опциональна · CPU-шейдеры доступны"
         return f"{self.gpu['name']} · {self.gpu['vram_mb']/1024:.1f} GB · {gpu_tier(self.gpu).upper()}"
+    def mark_shader_custom(self,*_):
+        if getattr(self,"_applying_shader",False) or not hasattr(self,"shader"): return
+        custom="Custom / Пользовательский"
+        if self.shader.currentText()!=custom:
+            self.shader.blockSignals(True); self.shader.setCurrentText(custom); self.shader.blockSignals(False)
+    def apply_shader(self,name):
+        if name not in SHADER_PRESETS or not hasattr(self,"rows"): return
+        self._applying_shader=True
+        data=SHADER_PRESETS[name]
+        self.lut.setCurrentText(data.get("lut","Natural"))
+        for key,value in data.items():
+            if key in self.rows: self.rows[key].slider.setValue(int(value))
+        self._applying_shader=False
+        self.push()
+    def setup_cuda(self):
+        ensure_cuda_setup(self,force=True)
+        self.gpus=detect_nvidia(); self.gpu=self.gpus[0] if self.gpus else {}
+        self.gpu_label.setText(self.gpu_text())
     def auto_tune(self):
         if not self.gpu:
-            QMessageBox.information(self,"NVIDIA Auto Tune","NVIDIA GPU was not detected / NVIDIA не обнаружена. AMD is not supported in this beta / AMD пока не поддерживается.")
+            self.apply_shader("Performance / Производительность")
+            self.auto_optimize.setChecked(True)
+            QMessageBox.information(self,"Safe shader mode / Безопасный режим","No NVIDIA CUDA device detected. Lightweight shader presets run through CPU fallback and remain available on AMD and Intel systems.\n\nNVIDIA CUDA не обнаружена. Лёгкие шейдеры работают через CPU и доступны на системах AMD и Intel.")
             return
         v=int(self.gpu.get("vram_mb",0))
         tier=gpu_tier(self.gpu)
@@ -805,7 +1007,7 @@ def main():
     splash=QLabel("GtaUmerla\n\nVISUAL ENHANCEMENT STUDIO / СТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPUBLIC BETA / ПУБЛИЧНАЯ БЕТА")
     splash.setWindowFlags(Qt.SplashScreen|Qt.FramelessWindowHint); splash.setAlignment(Qt.AlignCenter)
     splash.setStyleSheet("background:#090e17;color:#c7ff72;font:bold 25px 'Segoe UI';padding:55px;border:1px solid #34465c;border-radius:16px")
-    splash.show(); app.processEvents(); win=MainWindow()
+    splash.show(); app.processEvents(); ensure_cuda_setup(); app.processEvents(); win=MainWindow()
     from PySide6.QtCore import QTimer
     QTimer.singleShot(800,splash.close); QTimer.singleShot(800,win.show)
     sys.exit(app.exec())

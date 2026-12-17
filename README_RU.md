@@ -1,10 +1,10 @@
-# GtaUmerla 0.2.0 BETA
+# GtaUmerla 0.3.0 BETA
 
 **Студия улучшения изображения для PS5 и других консолей через HDMI-захват.**
 
-[Скачать последнюю версию EXE](https://github.com/TechNoLimitDEV/GtaUmerla/releases/latest/download/GtaUmerla.exe) · [Все версии](https://github.com/TechNoLimitDEV/GtaUmerla/releases) · [English documentation](README_EN.md)
+[Скачать последнюю версию EXE](https://github.com/TechNoLimitDEV/GtaUmerla/releases) · [Все версии](https://github.com/TechNoLimitDEV/GtaUmerla/releases) · [English documentation](README_EN.md)
 
-> **ПУБЛИЧНАЯ БЕТА.** Поддерживаются только NVIDIA. AMD пока не поддерживается. Ошибки, пожелания и запросы на поддержку видеокарт: [Telegram поддержки](https://t.me/Sokratsq).
+> **ПУБЛИЧНАЯ БЕТА.** Шейдеры работают на NVIDIA, AMD и Intel через безопасный CPU backend. Опциональное CUDA-ускорение доступно только для NVIDIA. Ошибки, пожелания и запросы на поддержку видеокарт: [Telegram поддержки](https://t.me/Sokratsq).
 
 ## Установка
 
@@ -15,12 +15,12 @@
 
 Отдельно установите драйвер карты захвата. Для Smart HUD необходим Tesseract OCR. Lossless Scaling — отдельное приложение.
 
-## Возможности 0.2.0 BETA
+## Возможности 0.3.0 BETA
 
-- **NVIDIA Performance Engine:** опциональное ускорение через CuPy CUDA и OpenCV CUDA, мониторинг температуры, загрузки GPU и VRAM.
+- ****NVIDIA Performance Engine:** опциональный CUDA 12 backend; совместимые компоненты устанавливаются в папку пользователя при первом запуске EXE.
 - **Adaptive Quality:** автоматически снижает нагрузку эффектов, если обработка кадра не укладывается в бюджет времени, и возвращает качество при появлении запаса.
 - **Smart HUD:** распознаёт видимый текст на экране, выделяет строки, похожие на игровые задания, и показывает их поверх предпросмотра.
-- Профили Vice City, Natural, Cinematic, Night Drive и Performance.
+- Лёгкие шейдеры Clean HDR Lite, Cinematic Lite, Neon Night Lite, Vice City Lite, Soft Bloom Lite, Sharp Clarity и Performance.
 - Bloom, Glow, Shadow Lift, Sharpening, Fog, Film Grain, Vignette.
 - Original / Processed / A-B, полноэкранный предпросмотр, Low Input Lag.
 - Сохранение, импорт и экспорт пресетов.
@@ -34,6 +34,8 @@ pip install -r requirements-gpu.txt
 python main.py
 \`\`\`
 Нужны совместимая видеокарта NVIDIA и CUDA 12.x runtime. Проверяйте показатели **Backend** и **CUDA use**. Обнаружение видеокарты NVIDIA не означает, что CUDA уже используется.
+
+Bloom рассчитывается на уменьшенной копии изображения (до 640 px по большей стороне). При низком остатке VRAM CUDA автоматически отключается; обработка переключается на CPU. Это уменьшает риск нехватки видеопамяти, но не является гарантией одинакового FPS на любом компьютере.
 
 Адаптивное качество регулирует нагрузку GtaUmerla, но не меняет графические настройки PS5. FPS приложения — скорость захвата/обработки, а не внутренний FPS игры на PS5 и не FPS, созданный LSFG.
 
