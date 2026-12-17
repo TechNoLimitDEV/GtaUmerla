@@ -802,8 +802,8 @@ class Fullscreen(QMainWindow):
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle(f"GtaUmerla {APP_VERSION} · NVIDIA Visual Studio / Студия NVIDIA")
-        self.resize(1360,900)
+        super().__init__(); self.setWindowTitle(f"GtaUmerla {APP_VERSION} · Neon Visual Studio / Студия улучшения изображения")
+        self.resize(1580,980)
         self.worker=None
         self.hud_worker=None
         self.low_latency=False
@@ -1079,9 +1079,12 @@ class MainWindow(QMainWindow):
         self._applying_shader=False
         self.push()
     def setup_cuda(self):
-        ensure_cuda_setup(self,force=True)
+        ready=ensure_cuda_setup(self,force=True)
         self.gpus=detect_nvidia(); self.gpu=self.gpus[0] if self.gpus else {}
         self.gpu_label.setText(self.gpu_text())
+        self.cuda_status_label.setText("CUDA READY / CUDA ГОТОВА" if ready or load_cuda_runtime() else "CPU FALLBACK / РЕЗЕРВНЫЙ CPU · CUDA НЕ АКТИВНА")
+        if self.worker and self.worker.isRunning():
+            QMessageBox.information(self,"Restart capture / Перезапуск захвата","Reconnect the capture device to initialize the new CUDA backend.\nПереподключите карту захвата, чтобы активировать новый CUDA backend.")
     def auto_tune(self):
         if not self.gpu:
             self.apply_shader("Performance / Производительность")
@@ -1110,6 +1113,7 @@ class MainWindow(QMainWindow):
         path,_=QFileDialog.getOpenFileName(self,"Select Tesseract OCR executable / Выберите исполняемый файл Tesseract OCR","","Tesseract executable / Исполняемый файл Tesseract (*.exe)")
         if path:
             self.tesseract_path=path
+            self.hud_side_status.setText("OCR: custom path / пользовательский путь")
             settings=read_json(SETTINGS_FILE,{})
             settings["tesseract_path"]=path
             write_json(SETTINGS_FILE,settings)
@@ -1117,6 +1121,8 @@ class MainWindow(QMainWindow):
             if self.hud_worker and self.hud_worker.isRunning():
                 self.hud_worker.tesseract_path=path
     def update_hud_text(self,text):
+        if hasattr(self,"hud_text_label"):
+            self.hud_text_label.setText(text[:500])
         self.hud_overlay.setText(text[:500])
         self.hud_overlay.adjustSize()
         self.hud_overlay.setFixedWidth(440)
@@ -1125,6 +1131,8 @@ class MainWindow(QMainWindow):
             self.fullscreen.set_hud_text(text)
     def update_hud_status(self,text):
         self.hud_status.setText(text)
+        if hasattr(self,"hud_side_status"):
+            self.hud_side_status.setText("OCR: "+text[:110])
     def toggle_hud(self,enabled):
         if not hasattr(self,"hud_status"):
             return
@@ -1178,6 +1186,8 @@ class MainWindow(QMainWindow):
         self.last_metrics=m
         for k,v in m.items():
             if k in self.metric_labels:self.metric_labels[k].setText(str(v))
+        if "cuda" in m:
+            self.cuda_status_label.setText("CUDA ACTIVE / CUDA АКТИВНА" if "yes" in str(m["cuda"]).lower() or "cuda" in str(m["cuda"]).lower() else "CPU FALLBACK / РЕЗЕРВНЫЙ CPU")
     def apply_profile(self,name):
         data=PROFILES.get(name,self.custom.get(name))
         if not data:return
@@ -1252,9 +1262,9 @@ class MainWindow(QMainWindow):
 
 def main():
     app=QApplication(sys.argv); app.setStyle("Fusion")
-    splash=QLabel("GtaUmerla\n\nVISUAL ENHANCEMENT STUDIO / СТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPUBLIC BETA / ПУБЛИЧНАЯ БЕТА")
+    splash=QLabel("GtaUmerla  ·  0.4.0 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
     splash.setWindowFlags(Qt.SplashScreen|Qt.FramelessWindowHint); splash.setAlignment(Qt.AlignCenter)
-    splash.setStyleSheet("background:#090e17;color:#c7ff72;font:bold 25px 'Segoe UI';padding:55px;border:1px solid #34465c;border-radius:16px")
+    splash.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10152d,stop:0.55 #20213a,stop:1 #101d29);color:#d4ff86;font:bold 22px 'Segoe UI';padding:48px;border:2px solid #536d45;border-radius:18px")
     splash.show(); app.processEvents(); ensure_cuda_setup(); app.processEvents(); win=MainWindow()
     from PySide6.QtCore import QTimer
     QTimer.singleShot(800,splash.close); QTimer.singleShot(800,win.show)
