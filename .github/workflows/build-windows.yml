@@ -68,11 +68,13 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m unittest discover -s tests -v
 
-      - name: Build native DirectShow source
+      - name: Build RTX presenter, DirectShow and NIS
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          python tools/build_rtx.py
           if errorlevel 1 exit /b 1
           cl /nologo /std:c++17 /EHsc /O2 /MT /LD capture_win.cpp /link /OUT:capture_win.dll strmiids.lib ole32.lib oleaut32.lib uuid.lib
           if errorlevel 1 exit /b 1
@@ -88,6 +90,7 @@ jobs:
           $avlibs = python -c "import av,pathlib; print(pathlib.Path(av.__file__).resolve().parent.parent / 'av.libs')"
           python -m PyInstaller --collect-all av --add-binary "$avlibs;av.libs" --noconfirm --clean --onedir --noupx --add-binary "capture_win.dll;." --add-binary "nis_win.dll;." --add-data "NIS/LICENSE.txt;NIS" --windowed --name GtaUmerla --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging --collect-all ctranslate2 --collect-all sentencepiece --collect-all cv2_enumerate_cameras --add-data "detail_weights.json;." main.py
           if ($LASTEXITCODE -ne 0) { throw "App build failed" }
+          Copy-Item -Recurse rtx dist/GtaUmerla/_internal/rtx -ErrorAction Stop
           if (!(Test-Path "dist\GtaUmerla\_internal\PIL\_imaging*.pyd")) { throw "Missing Pillow extension" }
 
       - name: Package Windows setup and test actual installed app

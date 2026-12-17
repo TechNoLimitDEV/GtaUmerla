@@ -7,9 +7,11 @@ import cv2
 import usb_capture
 import directshow
 from launch_view import Home,select_mode
+from studio_style import STUDIO_STYLE, icon, tool, section
 from PySide6.QtWidgets import QStackedWidget
 from miami_gpu import Renderer, LOOKS, configure_compositor
 import gpu_probe
+import rtx_output
 from scaling import VideoScaler, RATIOS
 from studio_engine import MODEL, ModelDownload, RussianTranslator, scan_hud, restore, detail_table
 import numpy as np
@@ -34,7 +36,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QMainWindow, QWidget, QLab
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
-APP_VERSION = "0.7.0 BETA"
+APP_VERSION = "0.8.0 BETA"
 PORTABLE = getattr(sys,"frozen",False) and Path(sys.executable).with_name("portable.txt").is_file()
 if PORTABLE:
     APP_DIR=Path(sys.executable).parent/"Data"
@@ -938,46 +940,6 @@ def local(en, ru):
     return ru if QLocale().language() == QLocale.Russian else en
 
 
-STUDIO_STYLE = """
-QMainWindow,QDialog {background:#10101b}
-QWidget#studio {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #181629,stop:.45 #0c0d18,stop:1 #161324)}
-QWidget {color:#f4f2ff;font-family:"Segoe UI";font-size:13px}
-QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget, QStackedWidget, QLabel {background:transparent}
-QLabel#edition {color:#ff9ac2;font-size:11px;letter-spacing:1px;font-weight:700}
-QLabel#signal {color:#ddd7fa;background:#302942;border-radius:7px;padding:6px 9px;font-weight:700}
-QToolTip {background:#261938;color:white;border:1px solid #705998}
-QFrame#panel {background:#191a2b;border:1px solid #303249;border-radius:13px}
-QLabel#brand {font-size:20px;font-weight:800}
-QLabel#muted {color:#b6b6d1}
-QLabel#section {font-weight:700;font-size:15px;color:#ffdfeb}
-QLabel#metricValue {font-weight:700;font-size:17px;color:#72ecdc}
-QLabel#number {background:#303148;border-radius:5px;padding:3px;color:#9bfff0;font-weight:600}
-QPushButton, QComboBox, QSpinBox, QLineEdit {background:#25263d;border:1px solid #393a54;border-radius:8px;padding:7px 9px}
-QPushButton[preset="true"] {text-align:left;padding:6px;font-weight:600}
-QComboBox QAbstractItemView {background:#242338;selection-background-color:#635084}
-QPushButton:hover, QComboBox:hover, QSpinBox:hover {background:#373250;border-color:#9e8dcb}
-QPushButton:checked {color:#ffdfeb;background:#482944;border:1px solid #ff83b5}
-QPushButton#primary {background:qlineargradient(x1:0,y1:0,x2:1,y2:.2,stop:0 #ffc08e,stop:1 #ff7caa);border:1px solid #ffb9ab;color:#251425;font-weight:700}
-QPushButton#primary:hover {background:#ffd1bc}
-QPushButton:focus, QComboBox:focus, QSpinBox:focus {border:1px solid #b6a5ff}
-QPushButton:pressed, QPushButton#primary:pressed {background:#665678;color:white}
-QPushButton#primary:disabled, QPushButton:disabled,QComboBox:disabled {color:#85849e;background:#1c1d30;border-color:#2c2d44}
-QTabWidget::pane, QScrollArea {border:0}
-QTabBar::tab {color:#babbd4;padding:9px 6px;margin:0 1px;border-bottom:2px solid #303249;font-weight:600}
-QTabBar::tab:hover {color:white;background:#24243b}
-QTabBar::tab:selected {color:#ff96bf;border-bottom:2px solid #ff82ae}
-QCheckBox {spacing:8px}
-QSlider::groove:horizontal {height:5px;background:#403d5b;border-radius:2px}
-QSlider::sub-page:horizontal {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #9c80ff,stop:1 #ff86b1);border-radius:2px}
-QSlider::handle:horizontal {background:#fff4ed;width:15px;margin:-5px 0;border-radius:7px}
-QSlider::handle:horizontal:focus {background:#ccaaff}
-QSlider::sub-page:horizontal:disabled,QSlider::handle:horizontal:disabled {background:#716b89}
-QScrollBar:vertical {background:transparent;width:8px}
-QScrollBar::handle:vertical {background:#55486e;border-radius:4px;min-height:30px}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0}
-"""
-
-
 class FrameGraph(QWidget):
     """Rolling per-frame processing cost and target budget."""
     def __init__(self,parent=None):
@@ -997,11 +959,11 @@ class FrameGraph(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         w,h=self.width(),self.height()
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(12,10,32,200))
+        p.setBrush(QColor(13,14,17,200))
         p.drawRoundedRect(self.rect(),10,10)
         p.setPen(QColor("#bcb5d7"))
         if not self.values:
-            p.setPen(QPen(QColor("#493a63"),1,Qt.DashLine))
+            p.setPen(QPen(QColor("#41434e"),1,Qt.DashLine))
             p.drawLine(10,h//2,w-10,h//2)
             p.setPen(QColor("#bcb5d7"))
             p.drawText(10,20,"—  ms")
@@ -1249,11 +1211,11 @@ class Switch(QCheckBox):
         p.drawText(self.rect().adjusted(0,0,-42,0),Qt.AlignVCenter|Qt.AlignLeft,self.text())
         x=self.width()-37
         y=self.height()//2-9
-        p.setPen(QColor("#fff6ee" if self.hasFocus() else "#78758e"))
-        p.setBrush(QColor("#ff9b8f" if self.isChecked() else "#383649"))
+        p.setPen(QColor("#fff6ee" if self.hasFocus() else "#4a4c54"))
+        p.setBrush(QColor("#ff9759" if self.isChecked() else "#383940"))
         p.drawRoundedRect(x,y,35,18,9,9)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#2a1831" if self.isChecked() else "#f3f2ff"))
+        p.setBrush(QColor("#25190c" if self.isChecked() else "#f3f2ff"))
         p.drawEllipse(x+(19 if self.isChecked() else 3),y+3,12,12)
         p.end()
 
@@ -1362,12 +1324,12 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         root.addLayout(header)
         logo = QLabel()
-        logo.setPixmap(make_hero_art(256,256).scaled(32,32,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        logo.setPixmap(icon("logo","#ff9759").pixmap(32,32))
         header.addWidget(logo)
-        self.home_button=action(header,"◈  Miami",self.show_home)
+        self.home_button=action(header,"Miami",self.show_home)
         self.home_button.setToolTip(local("Home","Главная"))
-        self.edition=label(header, "MIAMI   /   "+APP_VERSION, "edition")
-        header.addStretch()
+        self.edition=label(header, APP_VERSION, "edition")
+        header.addSpacing(8)
         self.device=QComboBox()
         self.device.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.device.setMinimumWidth(170)
@@ -1376,15 +1338,21 @@ class MainWindow(QMainWindow):
         self.device.currentTextChanged.connect(self.device.setToolTip)
         header.addWidget(self.device,1)
         self.rescan=action(header,local("Refresh","Обновить"),self.refresh_devices)
+        tool(self.rescan,"refresh")
         self.connect_button = action(header, local("Connect","Подключить"), self.connect_capture, True)
         self.stop_button = action(header, local("Disconnect","Отключить"), self.disconnect_capture)
         self.stop_button.setEnabled(False)
+        tool(self.stop_button,"stop")
+        header.addStretch()
+        self.file_button=action(header,local("Open video","Открыть видео"),self.open_video)
+        self.file_button.setIcon(icon("folder"))
         self.demo_button=action(header,local("Demo","Демо"),self.toggle_demo)
         self.demo_button.setCheckable(True)
         self.demo_button.setToolTip(local("Test effects without HDMI","Проверить эффекты без HDMI"))
         self.snap=action(header,local("Screenshot","Снимок"),self.save_frame)
         self.snap.setEnabled(False)
-        action(header,local("Settings","Настройки"),self.settings_dialog)
+        tool(self.snap,"snap")
+        tool(action(header,local("Settings","Настройки"),self.settings_dialog),"settings")
         self.last_image=None
 
         body = QHBoxLayout()
@@ -1408,7 +1376,7 @@ class MainWindow(QMainWindow):
         self.input_mode.setAccessibleName(local("Input format","Формат захвата"))
         self.input_mode.addItem(local("Auto · 1080/720","Авто · 1080/720"),"auto")
         self.input_mode.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.input_mode.setMinimumWidth(125)
+        self.input_mode.setMinimumWidth(148)
         self.input_mode.view().setMinimumWidth(265)
         for fmt in ("1080p60","1080p30","720p60","720p30"):
             self.input_mode.addItem(fmt,fmt)
@@ -1429,7 +1397,7 @@ class MainWindow(QMainWindow):
         self.latency = action(heading, local("Low latency","Малая задержка"), self.toggle_latency)
         self.latency.setCheckable(True)
         self.latency.setToolTip(local("Temporarily disable grain and fog","Временно отключить зерно и туман"))
-        action(heading, local("Fullscreen F11","Экран F11"), self.open_fullscreen)
+        tool(action(heading, local("Fullscreen F11","Экран F11"), self.open_fullscreen),"expand")
         self.source_info=QLabel()
         self.source_info.setObjectName("muted")
         self.source_info.setWordWrap(True)
@@ -1439,7 +1407,7 @@ class MainWindow(QMainWindow):
         self.preview = Monitor(self.standby)
         self.preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setStyleSheet("background:#080916")
+        self.preview.setStyleSheet("background:#090a0c")
         pv.addWidget(self.preview,1)
         self.overlay=Telemetry(self.preview)
         self.hud_overlay = QLabel(self.preview)
@@ -1456,6 +1424,7 @@ class MainWindow(QMainWindow):
                             (local("Enhanced","С обработкой"),"Processed"),
                             (local("Compare A/B","Сравнить A/B"),"A/B")]:
             button = action(modes, title, lambda _, m=mode:self.set_mode(m))
+            button.setObjectName("segment")
             self.mode_group.addButton(button)
             button.setCheckable(True)
             button.setChecked(mode == self.mode)
@@ -1504,22 +1473,15 @@ class MainWindow(QMainWindow):
             self.tabs.addTab(scroll,title)
             return layout
 
-        def card(page, title):
-            frame = self.panel()
-            page.addWidget(frame)
-            layout = QVBoxLayout(frame)
-            layout.setContentsMargins(12,11,12,11)
-            layout.setSpacing(8)
-            label(layout,title,"section")
-            return layout
-
+        card = section
         effects = tab(local("Quality","Качество"))
+        ls_page = tab(local("Frames","Кадры"))
         color = tab(local("Color","Цвет"))
         hud = tab("HUD")
         stats = tab("GPU")
-        ls_page = tab("LS")
+
         profiles = tab(local("Profiles","Профили"))
-        fx=card(effects,local("WebGPU  /  Film lab","WebGPU  /  Эффекты"))
+        fx=card(effects,local("Video effects","Видеоэффекты"),"spark")
         self.renderer=QComboBox()
         self.renderer.setAccessibleName(local("Renderer","Рендерер"))
         self.renderer.addItem(local("Auto  ·  WebGPU first","Авто  ·  приоритет WebGPU"),"auto")
@@ -1597,7 +1559,7 @@ class MainWindow(QMainWindow):
         reset = QPushButton(local("Reset to HDR","Сбросить к HDR"))
         reset.clicked.connect(lambda: self.apply_shader(next(iter(SHADER_PRESETS))))
         grid.addWidget(reset,3,1)
-        ctrl = card(color,local("Image tuning","Настройки изображения"))
+        ctrl = card(color,local("Image tuning","Настройки изображения"),"settings")
         lutrow = QHBoxLayout()
         ctrl.addLayout(lutrow)
         label(lutrow,local("Color palette","Палитра"))
@@ -1658,7 +1620,7 @@ class MainWindow(QMainWindow):
         label(hc,local("Select English for translation. Frames and text stay on this PC.",
                        "Для перевода выберите English. Кадры и текст остаются на компьютере."),wrap=True)
 
-        ge = card(stats,local("Processing","Обработка"))
+        ge = card(stats,local("Processing","Обработка"),"pulse")
         self.gpu_label = label(ge,self.gpu_text(),wrap=True)
         self.cuda_idle = "CUDA READY" if load_cuda_runtime() else "CPU"
         self.cuda_status_label = label(ge,self.cuda_idle,wrap=True)
@@ -1713,6 +1675,33 @@ class MainWindow(QMainWindow):
         action(prof,local("Save preset","Сохранить пресет"),self.save_preset,True)
         action(prof,local("Import","Импорт"),self.import_preset)
         action(prof,local("Export","Экспорт"),self.export_preset)
+        self.rtx_folder=resource_path("rtx")
+        self.presenter=None
+        self.rtx_error=""
+        rtx=card(ls_page,"DLSS Frame Generation  ·  β","pulse")
+        self.rtx_device=label(rtx,"",wrap=True)
+        self.multipliers=QButtonGroup(self)
+        choices=QHBoxLayout()
+        rtx.addLayout(choices)
+        for factor in (2,3,4):
+            choice=QPushButton(f"{factor}×")
+            choice.setObjectName("segment")
+            choice.setCursor(Qt.PointingHandCursor)
+            choice.setCheckable(True)
+            choices.addWidget(choice)
+            self.multipliers.addButton(choice,factor)
+            choice.setChecked(factor==2)
+        self.unlock=Switch("MFG-Unlocker  1.7.3")
+        self.unlock.toggled.connect(self.refresh_rtx)
+        rtx.addWidget(self.unlock)
+        label(rtx,local("Reflex is automatic. RTX 20/30 require the community module. RTX 40 may need it above 2×.",
+                        "Reflex включается автоматически. Для RTX 20/30 нужен модуль сообщества, для RTX 40 он может понадобиться выше 2×."),wrap=True)
+        self.rtx_button=action(rtx,"",self.toggle_rtx,True)
+        self.rtx_status=label(rtx,"",wrap=True)
+        self.rtx_status.setTextFormat(Qt.PlainText)
+        label(rtx,local("Separate D3D12 window · Esc to close. Motion is estimated from video. Requires hardware GPU scheduling.",
+                        "Отдельное окно D3D12 · Esc для выхода. Движение оценивается по видео. Включите аппаратное планирование GPU в Windows."),wrap=True)
+        self.refresh_rtx()
         ls = card(ls_page,"Lossless Scaling")
         self.ls_fg = QComboBox()
         self.ls_scale = QComboBox()
@@ -1746,7 +1735,7 @@ class MainWindow(QMainWindow):
         self.input_mode.currentIndexChanged.connect(self.sync_codec)
         action(ge,local("Device modes","Режимы карты"),self.card_modes)
         self.refresh_devices()
-        self.home=Home(self)
+        self.home=Home(self,APP_VERSION)
         self.pages.addWidget(self.home)
         self.home.theme.setCurrentText(read_json(SETTINGS_FILE,{}).get("theme","Orbit"))
         self.home.theme.currentTextChanged.connect(self.save_theme)
@@ -1831,7 +1820,7 @@ class MainWindow(QMainWindow):
                     self.preview.size(),Qt.KeepAspectRatio,Qt.FastTransformation))
             self.edition.setVisible(self.width()>=1200)
             self.graph_card.setVisible(self.width()>=1100)
-            self.tabs.setFixedWidth(max(340,min(398,self.width()// 3-10)))
+            self.tabs.setFixedWidth(max(350,min(382,self.width()//3-15)))
             compact=self.width()<1150
             self.latency.setText(local("Fast","Быстро") if compact else local("Low latency","Малая задержка"))
             self.refresh_overlay()
@@ -1947,6 +1936,7 @@ class MainWindow(QMainWindow):
         self.gpus=detect_nvidia()
         self.gpu=self.gpus[0] if self.gpus else {}
         self.gpu_label.setText(self.gpu_text())
+        self.refresh_rtx()
         if CUDA_ERROR:
             self.cuda_status_label.setText(CUDA_ERROR)
 
@@ -2238,6 +2228,7 @@ class MainWindow(QMainWindow):
     def start_worker(self,selected_now,scene=None,video_path=None):
         self.show_studio()
         self.disconnect_capture()
+        self.file_button.setEnabled(False)
         self.home_button.setEnabled(False)
         self.demo_button.setChecked(scene is not None)
         self.demo_button.setEnabled(scene is not None)
@@ -2279,6 +2270,7 @@ class MainWindow(QMainWindow):
         self.device.setEnabled(True)
         self.rescan.setEnabled(True)
         self.input_mode.setEnabled(True)
+        self.file_button.setEnabled(True)
         self.home_button.setEnabled(True)
         self.sync_codec()
         self.source_info.setText(local("Select a video input","Выберите источник видео"))
@@ -2293,6 +2285,7 @@ class MainWindow(QMainWindow):
         self.status.setStyleSheet("color:#c2b6d8")
         self.snap.setEnabled(False)
         self.last_image=None
+        self.stop_rtx()
         if self.clean:
             self.clean.close()
             self.clean.clear()
@@ -2353,7 +2346,12 @@ class MainWindow(QMainWindow):
         self.clean_button.setEnabled(True)
         self.ls_window.setEnabled(True)
         self.worker.frame_pending.clear()
+        first=self.last_image is None
         self.last_image=q
+        if first:
+            self.refresh_rtx()
+        if self.presenter:
+            self.presenter.submit(q)
         if not self.snap.isEnabled():self.snap.setEnabled(True)
         pix=QPixmap.fromImage(q)
         if self.clean and self.clean.isVisible():
@@ -2446,6 +2444,56 @@ class MainWindow(QMainWindow):
         self.fullscreen.hud_overlay.setVisible(not self.hud_overlay.isHidden())
         self.fullscreen.set_hud_text(self.hud_overlay.text())
         self.refresh_overlay()
+    def refresh_rtx(self):
+        active=self.presenter is not None
+        self.unlock.setEnabled(not active)
+        for b in self.multipliers.buttons():
+            b.setEnabled(not active)
+        self.rtx_device.setText(rtx_output.rtx_name(self.gpus) or "Windows x64  /  GeForce RTX 20–50")
+        self.rtx_button.setText(local("Close RTX output","Закрыть вывод RTX") if active else
+                                local("Open RTX output","Открыть вывод RTX"))
+        if active:
+            return
+        reason=rtx_output.unavailable(self.rtx_folder,self.gpus,self.unlock.isChecked(),local)
+        if not reason and (self.last_image is None or not self.worker or self.worker.scene is not None):
+            reason=local("Start capture or open a video file","Начните захват или откройте видео")
+        self.rtx_button.setEnabled(not reason)
+        self.rtx_status.setText(reason or self.rtx_error or local("Ready to check support","Можно проверить поддержку"))
+
+    def toggle_rtx(self):
+        if self.presenter:
+            self.stop_rtx()
+            return
+        self.refresh_rtx()
+        if not self.rtx_button.isEnabled():
+            return
+        if self.clean:
+            self.clean.close()
+        self.rtx_error=""
+        self.presenter=rtx_output.Presenter(self.rtx_folder,self.last_image,self.multipliers.checkedId(),
+                                           self.unlock.isChecked(),local)
+        self.presenter.report.connect(self.rtx_report)
+        self.presenter.finished.connect(self.rtx_finished)
+        self.rtx_status.setText(local("Checking Streamline…","Проверка Streamline…"))
+        self.refresh_rtx()
+        self.presenter.start()
+
+    def rtx_report(self,text):
+        if self.sender() is self.presenter:
+            self.rtx_status.setText(text)
+
+    def rtx_finished(self):
+        if self.sender() is self.presenter:
+            self.rtx_error=self.presenter.error
+            self.presenter=None
+            self.refresh_rtx()
+
+    def stop_rtx(self):
+        if self.presenter:
+            current,self.presenter=self.presenter,None
+            current.stop()
+        self.refresh_rtx()
+
     def update_handoff(self):
         external=self.ls_scale.currentIndex()>0
         fg=self.ls_fg.currentText() if self.ls_fg.currentIndex() else local("FG off","Без FG")
@@ -2465,6 +2513,7 @@ class MainWindow(QMainWindow):
     def open_clean(self):
         if self.last_image is None:
             return
+        self.stop_rtx()
         if not self.clean:
             self.clean=CleanOutput()
             self.clean.closed.connect(self.update_handoff)
@@ -2525,6 +2574,11 @@ def run_self_test():
         stage="Neural engine and offline translation runtime"
         import ctranslate2, sentencepiece, pynvml
         if sys.platform=="win32":
+            stage="Bundled RTX components"
+            for name in (*rtx_output.RUNTIME,rtx_output.UNLOCKER):
+                if not (window.rtx_folder/name).is_file():
+                    raise RuntimeError("Missing RTX component " + name)
+            stage="Native capture and scaling"
             from cv2_enumerate_cameras.windows_backend import cameras_generator
             import directshow
             import PIL._imaging
