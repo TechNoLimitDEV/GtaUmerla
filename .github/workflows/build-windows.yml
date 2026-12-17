@@ -105,7 +105,7 @@ jobs:
           $version=(Get-Content VERSION -Raw).Trim()
           & $iscc /Qp "/DStudioVersion=$version" setup.iss
           if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
-          $target=Join-Path $env:RUNNER_TEMP "Тест установки\Miami Studio"
+          $target=Join-Path $env:RUNNER_TEMP "Тест установки\GtaUmerla"
           $installer=Join-Path $PWD "dist\GtaUmerla.exe"
           Set-Content dist/GtaUmerla/portable.txt $version
           $zip=Join-Path $PWD "dist/GtaUmerla-Portable.zip"
@@ -149,7 +149,7 @@ jobs:
         if: startsWith(github.ref, 'refs/heads/preview/')
         uses: actions/upload-artifact@v4
         with:
-          name: Miami-Studio-Windows-x64
+          name: GtaUmerla-Windows-x64
           path: |
             dist/GtaUmerla-Launcher.exe
             dist/GtaUmerla-Portable.zip
@@ -183,17 +183,18 @@ jobs:
           body: |
             ## GtaUmerla v${{ steps.version.outputs.version }}
 
-            ![Miami Studio](https://raw.githubusercontent.com/TechNoLimitDEV/GtaUmerla/${{ github.sha }}/assets/miami-studio.png)
+            ![GtaUmerla](https://raw.githubusercontent.com/TechNoLimitDEV/GtaUmerla/${{ github.sha }}/assets/GtaUmerla-workspace.png)
 
             ### Русский
             Скачайте **GtaUmerla-Launcher.exe** и **GtaUmerla-Portable.zip** в одну папку. Запустите лаунчер или распакуйте ZIP целиком и откройте GtaUmerla.exe. При обновлении сохраните папку Data.
 
+            - **0.8.1.** Название GtaUmerla теперь едино для лаунчера, стартового экрана, превью и окна RTX. Обновлены значок интерфейса, скриншоты и инструкции. Совместимость с предыдущей установкой сохранена.
             - **Захват HDMI.** Автоматический режим принимает согласованный HD-формат. Если видео не появляется, выберите **Как у карты** и подключитесь снова. Студия не разрывает активное соединение при затемнении сцены.
             - **Новый интерфейс.** Обновлены лаунчер, экран источников и панели студии. Настройки Lossless Scaling теперь во вкладке **Кадры**. F10 открывает чистое окно.
             - **Экспериментально.** Во вкладке **Кадры** можно запросить DLSS FG 2×–4× с Reflex через NVIDIA Streamline. Для RTX 20/30 доступен переключатель MFG-Unlocker 1.7.3. Нужен HAGS. Движение оценивается по видео. Доступность и качество зависят от GPU и драйвера. Проверка на физических картах захвата и RTX ещё требуется.
 
             ### English
-            Download the launcher and portable ZIP together, or extract the entire ZIP and run GtaUmerla.exe. Auto now accepts negotiated HD capture formats. Try **Driver default** for cards that reject manual settings. The new **Frames** tab contains Lossless Scaling and experimental Streamline DLSS FG + Reflex output with optional MFG-Unlocker 1.7.3. Actual RTX support and capture hardware still need field testing.
+            This update unifies the GtaUmerla name across the launcher, preview and RTX output. Download the launcher and portable ZIP together, or extract the entire ZIP and run GtaUmerla.exe. Auto now accepts negotiated HD capture formats. Try **Driver default** for cards that reject manual settings. The new **Frames** tab contains Lossless Scaling and experimental Streamline DLSS FG + Reflex output with optional MFG-Unlocker 1.7.3. Actual RTX support and capture hardware still need field testing.
 
             [Инструкция / Guide](https://github.com/TechNoLimitDEV/GtaUmerla#readme) · [Issues](https://github.com/TechNoLimitDEV/GtaUmerla/issues)
 

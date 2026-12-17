@@ -30,7 +30,7 @@ class Launcher : Window {
     string L(string en,string rus) { return ru ? rus : en; }
 
     public Launcher() {
-        Title="GtaUmerla · Miami Studio";
+        Title="GtaUmerla";
         Width=760; Height=510;
         WindowStyle=WindowStyle.None;
         ResizeMode=ResizeMode.NoResize;

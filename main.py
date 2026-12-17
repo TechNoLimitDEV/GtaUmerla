@@ -9,7 +9,7 @@ import directshow
 from launch_view import Home,select_mode
 from studio_style import STUDIO_STYLE, icon, tool, section
 from PySide6.QtWidgets import QStackedWidget
-from miami_gpu import Renderer, LOOKS, configure_compositor
+from video_gpu import Renderer, LOOKS, configure_compositor
 import gpu_probe
 import rtx_output
 from scaling import VideoScaler, RATIOS
@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QMainWindow, QWidget, QLab
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.8.1"
 PORTABLE = getattr(sys,"frozen",False) and Path(sys.executable).with_name("portable.txt").is_file()
 if PORTABLE:
     APP_DIR=Path(sys.executable).parent/"Data"
@@ -1115,20 +1115,20 @@ class Monitor(QLabel):
         p.fillRect(self.rect(),shade)
         x=int(w*.07)
         y=int(h*.28)
-        size=max(28,min(int(w*.084),int(h*.16),86))
+        size=max(28,min(int(w*.079),int(h*.16),86))
         title=QFont("Segoe UI",12,QFont.Black,True)
         title.setPixelSize(size)
         p.setFont(title)
         p.setPen(QColor("#ea5d9b"))
-        p.drawText(x+2,y+size+3,"Miami")
+        p.drawText(x+2,y+size+3,"GtaUmerla")
         p.setPen(QColor("#fff5ef"))
-        p.drawText(x,y+size,"Miami")
+        p.drawText(x,y+size,"GtaUmerla")
         small=QFont("Segoe UI",10,QFont.Bold)
         small.setPixelSize(max(11,size//4))
         small.setLetterSpacing(QFont.AbsoluteSpacing,size*.13)
         p.setFont(small)
         p.setPen(QColor("#ffc7ac"))
-        p.drawText(x+4,y+int(size*1.46),"STUDIO")
+        p.drawText(x+4,y+int(size*1.46),"VIDEO")
         p.setPen(QColor("#f6f1ff"))
         p.setFont(QFont("Segoe UI",11,QFont.Bold))
         p.drawText(x+3,h-53,self.text())
@@ -1270,7 +1270,7 @@ class Fullscreen(QMainWindow):
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle(f"GtaUmerla {APP_VERSION} · Miami Studio")
+        super().__init__(); self.setWindowTitle(f"GtaUmerla {APP_VERSION}")
         self.signal_timeout = QTimer(self)
         self.signal_timeout.setSingleShot(True)
         self.signal_timeout.timeout.connect(self.reset_monitor)
@@ -1326,7 +1326,7 @@ class MainWindow(QMainWindow):
         logo = QLabel()
         logo.setPixmap(icon("logo","#ff9759").pixmap(32,32))
         header.addWidget(logo)
-        self.home_button=action(header,"Miami",self.show_home)
+        self.home_button=action(header,"GtaUmerla",self.show_home)
         self.home_button.setToolTip(local("Home","Главная"))
         self.edition=label(header, APP_VERSION, "edition")
         header.addSpacing(8)
@@ -2546,7 +2546,7 @@ class MainWindow(QMainWindow):
         write_json(LS_PROFILE_FILE,{"beta":True,"frame_generation":self.ls_fg.currentText(),"scaling":self.ls_scale.currentText(),
             "note":"Saved handoff profile only / Сохранён только профиль-подсказка. This beta does not control undocumented Lossless Scaling settings / Эта бета не управляет скрытыми настройками Lossless Scaling."})
         QMessageBox.information(self,"Lossless Scaling",local(
-            "Saved in Miami Studio. Apply these settings in Lossless Scaling.",
+            "Saved in GtaUmerla. Apply these settings in Lossless Scaling.",
             "Профиль сохранён в студии. Примените параметры в Lossless Scaling."))
     def export_benchmark(self):
         path,_=QFileDialog.getSaveFileName(self,"Export local anonymous benchmark / Экспорт локального обезличенного теста","GtaUmerla_Benchmark.json","JSON (*.json)")
@@ -2621,7 +2621,7 @@ def run_self_test():
             raise RuntimeError("Missing OCR language. "+output[-500:])
         stage="Installed OCR pipeline"
         sample=np.full((140,640),255,np.uint8)
-        cv2.putText(sample,"MIAMI TEST",(45,90),cv2.FONT_HERSHEY_SIMPLEX,2,0,4)
+        cv2.putText(sample,"GTAUMERLA TEST",(45,90),cv2.FONT_HERSHEY_SIMPLEX,2,0,4)
         words=ocr.image_to_data(sample,"eng+rus","",15,"dict")["text"]
         if not any(word.strip() for word in words):
             raise RuntimeError("OCR returned no text")

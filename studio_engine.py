@@ -1,4 +1,4 @@
-"""Local processing for the Miami studio."""
+"""Local processing for the GtaUmerla."""
 from functools import lru_cache
 from pathlib import Path
 import hashlib

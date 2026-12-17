@@ -344,13 +344,13 @@ int main(int argc, char** argv) {
         wc.lpfnWndProc = windowProc;
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.lpszClassName = L"MiamiRTX";
+        wc.lpszClassName = L"GtaUmerla-RTX";
         if (!RegisterClassW(&wc)) throw std::runtime_error("Window class");
         const auto scale = std::min({1., .84*GetSystemMetrics(SM_CXSCREEN)/w, .84*GetSystemMetrics(SM_CYSCREEN)/h});
         DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         RECT r{0,0,LONG(w*scale),LONG(h*scale)};
         AdjustWindowRect(&r,style,FALSE);
-        HWND window = CreateWindowW(wc.lpszClassName,L"Miami Studio  /  RTX Video",style,
+        HWND window = CreateWindowW(wc.lpszClassName,L"GtaUmerla  /  RTX Video",style,
             CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,nullptr,nullptr,wc.hInstance,nullptr);
         if (!window) throw std::runtime_error("Window");
         Output output;

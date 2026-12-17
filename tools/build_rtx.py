@@ -51,7 +51,7 @@ def build():
         for name in ("MFG-LICENSE.txt", "MFG-NOTICE.md"):
             shutil.copyfile(ROOT / "native" / name, out / name)
         subprocess.run(["cl", "/nologo", "/std:c++17", "/EHsc", "/O2", "/MT", "/I", str(headers),
-                        str(ROOT / "native/miami_rtx.cpp"), "/Fertx\\MiamiRTX.exe",
+                        str(ROOT / "native/rtx_presenter.cpp"), "/Fertx\\GtaUmerla-RTX.exe",
                         "/link", "user32.lib", "ole32.lib", "uuid.lib"], cwd=work, check=True)
         shutil.copytree(out, ROOT / "rtx", dirs_exist_ok=True)
 

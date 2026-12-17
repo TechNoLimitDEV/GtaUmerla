@@ -5,9 +5,9 @@ import sys
 import cv2
 import numpy as np
 
-from miami_wgsl import SHADER
+from video_wgsl import SHADER
 
-# Names are stable preset keys. Indices match the switch in miami_wgsl.
+# Names are stable preset keys. Indices match the switch in video_wgsl.
 LOOKS = (
     "Neutral", "Sunset", "Deep Ocean", "Neon Rain", "Palm Film", "Chrome",
     "Noir", "Cyanotype", "Dusk", "Night Vision", "Thermal", "Arcade CRT",

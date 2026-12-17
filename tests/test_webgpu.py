@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from miami_gpu import LOOKS, Renderer, VideoGPU, adapters, configure_compositor
+from video_gpu import LOOKS, Renderer, VideoGPU, adapters, configure_compositor
 
 
 class RendererTest(unittest.TestCase):
@@ -29,7 +29,7 @@ class RendererTest(unittest.TestCase):
 
     def test_device_loss_retries_only_on_selection_change(self):
         renderer = Renderer()
-        with patch("miami_gpu.VideoGPU") as factory:
+        with patch("video_gpu.VideoGPU") as factory:
             factory.return_value.process.side_effect = RuntimeError("lost")
             for _ in range(3):
                 self.assertIsNone(renderer.process(None,{}))

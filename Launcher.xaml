@@ -23,7 +23,7 @@
 <Rectangle><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#F7101115" Offset="0"/><GradientStop Color="#B0101115" Offset=".36"/><GradientStop Color="#00101115" Offset=".67"/></LinearGradientBrush></Rectangle.Fill></Rectangle>
 <Rectangle VerticalAlignment="Bottom" Height="59"><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#00101115" Offset="0"/><GradientStop Color="#101115" Offset="1"/></LinearGradientBrush></Rectangle.Fill></Rectangle>
 <StackPanel Margin="34,42,0,0" HorizontalAlignment="Left">
-<TextBlock Text="MIAMI    /    VIDEO STUDIO" FontSize="12" FontWeight="Bold" Foreground="#FF995D"/>
+<TextBlock Text="HDMI    /    VIDEO CAPTURE" FontSize="12" FontWeight="Bold" Foreground="#FF995D"/>
 <TextBlock Text="GtaUmerla" FontSize="44" FontWeight="Bold" Margin="-2,1,0,9"/>
 <Border HorizontalAlignment="Left" Background="{StaticResource surface}" CornerRadius="6" Padding="11,4"><TextBlock Name="version" FontSize="12" FontWeight="SemiBold"/></Border>
 </StackPanel>

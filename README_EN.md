@@ -1,33 +1,29 @@
-# GtaUmerla 0.4.0 BETA
+# GtaUmerla 0.8.1
 
-**Neon visual-enhancement companion for Windows / PS5 HDMI capture.**
+[Русский](README.md) · [Changelog](CHANGELOG.md)
 
-[Download the official EXE — GitHub Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases)
+**[GtaUmerla 0.8.1 for Windows x64](https://github.com/TechNoLimitDEV/GtaUmerla/releases/tag/v0.8.1)** · [Launcher](https://github.com/TechNoLimitDEV/GtaUmerla/releases/latest/download/GtaUmerla-Launcher.exe) · [Portable ZIP](https://github.com/TechNoLimitDEV/GtaUmerla/releases/latest/download/GtaUmerla-Portable.zip) · [Setup](https://github.com/TechNoLimitDEV/GtaUmerla/releases/latest/download/GtaUmerla.exe)
 
-**Important:** download the ready-to-run GtaUmerla.exe only from the Assets section of GitHub Releases. Do not use source ZIPs or Actions artifacts.
+Version 0.8.1 unifies the GtaUmerla name across all windows and retains the 0.8.0 capture fixes, collapsible controls and experimental RTX output. If the preview is blank, close other capture apps, select **Driver default** and reconnect. Active capture now stays connected through fades to black.
 
-## What's new in 0.4.0
-- Redesigned Neon Miami interface with live preview, sidebar, Shader Lab, Smart HUD and GPU monitoring.
-- Seven lightweight shader presets: Clean HDR Lite, Cinematic Lite, Neon Night Lite, Vice City Lite, Soft Bloom Lite, Sharp Clarity and Performance.
-- Tesseract OCR 5.5.3 and English/Russian fast models are bundled in the EXE. No separate Smart HUD installation is needed.
-- On compatible NVIDIA GPUs, first launch offers automatic CUDA 12 runtime setup in the current user's app folder. No system-wide CUDA Toolkit or administrator rights are required.
-- Safe CPU fallback is used if CUDA is unavailable or free VRAM is low. Lightweight shaders remain available on NVIDIA, AMD and Intel through CPU processing.
-- Custom app icon, bilingual UI labels, fullscreen preview, low-latency capture option and frame-time metrics.
+GtaUmerla requests Qt window composition via D3D12 on Windows. Use Demo → Quality → Neon Rain → Compare A/B without a capture card. The WebGPU path runs a single WGSL pass with 18 optional looks, then reads pixels back for optional NIS, screenshots and the Qt preview. Auto prefers hardware D3D12. If WebGPU fails, the classic CUDA/CPU pipeline keeps the base correction and skips the extra look. Set `GTAUMERLA_RASTER=1` before starting to disable the requested Qt compositor.
 
-## Install
-1. Open [GitHub Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases).
-2. Download GtaUmerla.exe from the Assets section of the latest beta release.
-3. Run the EXE on Windows 11.
-4. NVIDIA users can accept the optional automatic CUDA 12 runtime download on first launch. Internet access is required. If skipped, the app continues with CPU fallback.
+**Frames → DLSS Frame Generation** opens a separate D3D12 presenter for moving video. Enable HAGS, select 2×–4× and open RTX output. Reflex is automatic. The optional community MFG-Unlocker 1.7.3 targets RTX 20/30 and higher multipliers on RTX 40. Try RTX 50 without it first. Streamline checks support at runtime. Use Follow game in the Backspace menu. Esc closes the presenter. Optical flow and flat depth approximate missing engine data. Expect potential HUD artifacts and added latency. Hardware compatibility and quality have not been validated on RTX. Run `python tools/build_rtx.py` from an x64 MSVC prompt to build this optional component from source.
 
-## Limitations
-- The app processes the HDMI capture feed. It does not inject into GTA VI, modify game files or change PS5 graphics settings.
-- Screen-space effects cannot create real game geometry, dynamic lights or depth-aware shadows.
-- Lossless Scaling performs LSFG. GtaUmerla saves preferences and launches LS but does not replace its frame-generation engine.
-- Fullscreen is a preview of the captured feed. For minimum input lag, connect capture-card HDMI passthrough directly to the TV.
-- On 4 GB GPUs, start with Performance or Clean HDR Lite.
+Use Frames → Lossless Scaling → F10 for a borderless output without studio controls. Configure and activate LSFG inside Lossless Scaling. Choosing external scaling pauses the studio upscaler until you close the output with Esc.
 
-## Support
-[Telegram support: Sokratsq](https://t.me/Sokratsq) · [Report a bug on GitHub](https://github.com/TechNoLimitDEV/GtaUmerla/issues)
+Select **Quality → NVIDIA Image Scaling** for D3D11 spatial upscaling with adjustable sharpness. Performance, Balanced and Quality scale each dimension by 1.25×, 1.5× and 2×. The output label identifies CPU fallback. Original bypasses scaling. HDMI capture does not provide game motion vectors or depth for DLSS.
 
-Include your GPU model, VRAM, driver version and a short problem description. Do not send private account information.
+**GtaUmerla 0.8.1** processes a PS5 HDMI capture feed on Windows 11 x64. Use the launcher to install or repair a portable copy. The standalone installer adds a Start menu shortcut. Keep the installed executable alongside its _internal directory. Auto starts with a native DirectShow capture graph and falls back to FFmpeg and OpenCV. Manual DirectShow formats include MJPEG, YUY2 and NV12. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. Auto tries 1080p60/30 and accepts negotiated HD video. If the screen stays blank, choose **Driver default** to leave size, codec and frame rate untouched, including SD modes. Close OBS first. Start in Original and select Enhanced for effects. Use HDMI passthrough to a TV for the lowest input latency.
+
+- **Quality / Color** offers seven presets and a CPU neural filter for detail and noise. Set strength to zero to bypass it. The network is trained on procedural edges and noise. Its weights and [training script](tools/train_detail.py) are included in this repository.
+- **HUD** uses bundled English and Russian OCR. For offline English-to-Russian subtitles choose English and download the optional Argos model once (196 MB, SHA-256 checked). Frames and recognized text stay on your PC. Text recognition and translations may be inaccurate.
+- **GPU** shows processing time for up to 120 frames. **F8** toggles telemetry. **F11** toggles fullscreen and **Esc** exits it. Adaptive quality can suspend the neural filter under sustained load. FPS describes app throughput, independent of console or LSFG frame rates.
+- **Profiles** manages presets and release checks. **Frames** manages the external output. GitHub checks run at startup and every 15 minutes. Updates require manual installation.
+- Processing is capped at 1080p60. Disconnect capture before using GPU → Rescan GPU → Set up CUDA. Detection tolerates missing sensors and falls back from NVML to the CUDA driver and NVIDIA SMI. Optional CUDA setup downloads several GB of components and tests GPU computation. CPU processing works without CUDA. The app does not modify the game or console. LSFG runs in Lossless Scaling.
+
+[Report an issue](https://github.com/TechNoLimitDEV/GtaUmerla/issues) with your Windows version, capture card, GPU, driver and reproduction steps. Omit personal information.
+
+### Capture libraries
+
+The Windows build includes [PyAV](https://github.com/PyAV-Org/PyAV) and its [FFmpeg libraries](https://github.com/PyAV-Org/pyav-ffmpeg). See the respective projects for source and licensing.

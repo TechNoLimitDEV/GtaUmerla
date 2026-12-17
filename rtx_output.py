@@ -10,7 +10,7 @@ import numpy as np
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QImage
 
-HOST = "MiamiRTX.exe"
+HOST = "GtaUmerla-RTX.exe"
 UNLOCKER = "MFGUnlocker.dll"
 RUNTIME = (HOST, "sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll",
            "sl.reflex.dll", "sl.pcl.dll", "nvngx_dlssg.dll")

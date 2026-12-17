@@ -4,7 +4,7 @@ from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import QPushButton, QVBoxLayout, QFrame, QWidget
 
 PATHS = {
-    'logo': 'M3 19V5l9 10 9-10v14M8 19v-3m8 3v-3',
+    'logo': 'M19 6a9 9 0 1 0 1.5 9V12H12M16 16h-4',
     'video': 'M3 5h13v14H3z M16 10l5-3v10l-5-3',
     'folder': 'M3 6V4h7l3 3h8v12H3z M3 10h18',
     'play': 'M6 4l13 8-13 8z',

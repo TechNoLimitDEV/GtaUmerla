@@ -1,4 +1,4 @@
-"""Home and device controls for Miami Studio."""
+"""Home and device controls for GtaUmerla."""
 import math
 
 import random
@@ -136,7 +136,7 @@ class Home(QWidget):
         hero=QVBoxLayout()
         row.addLayout(hero,1)
         hero.addStretch()
-        self.kicker=QLabel("M I A M I     /     V I D E O   S T U D I O")
+        self.kicker=QLabel("H D M I     /     V I D E O   C A P T U R E")
         hero.addWidget(self.kicker)
         title=QLabel(tr("Your video,\nyour way","Видео в вашем\nстиле"))
         title.setStyleSheet("font-size:50px;font-weight:800;letter-spacing:-2px;color:white")
@@ -196,7 +196,7 @@ class Home(QWidget):
         layout.addStretch()
         footer=QHBoxLayout()
         layout.addLayout(footer)
-        footer.addWidget(QLabel("MIAMI STUDIO    /    "+version))
+        footer.addWidget(QLabel("GtaUmerla    /    "+version))
         footer.addStretch()
         footer.addWidget(QLabel("HDMI    /    DIRECTSHOW    /    WEBGPU"))
         self.theme.currentIndexChanged.connect(self.apply_theme)
