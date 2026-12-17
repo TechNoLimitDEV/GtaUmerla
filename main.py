@@ -242,7 +242,7 @@ def summarize_hud_text(raw_text):
         return "SMART HUD · текст пока не распознан"
     objectives=[x for x in unique if OBJECTIVE_WORDS.search(x)]
     if objectives:
-        return "ВОЗМОЖНАЯ ЦЕЛЬ (OCR)\\n"+"\n".join("• "+x for x in objectives[:4])
+        return "ВОЗМОЖНАЯ ЦЕЛЬ (OCR)\n"+"\n".join("• "+x for x in objectives[:4])
     return "ТЕКСТ НА ЭКРАНЕ (OCR)\\n"+"\n".join("• "+x for x in unique[:4])
 
 
@@ -275,7 +275,7 @@ class SmartHUDWorker(QThread):
                 continue
             exe=self.tesseract_path or shutil.which("tesseract")
             if not exe:
-                for candidate in (r"C:\Program Files\\Tesseract-OCR\\tesseract.exe",r"C:\Program Files (x86)\\Tesseract-OCR\\tesseract.exe"):
+                for candidate in (r"C:\Program Files\Tesseract-OCR\tesseract.exe",r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"):
                     if Path(candidate).exists():
                         exe=candidate
                         break
