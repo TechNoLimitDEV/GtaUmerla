@@ -76,13 +76,17 @@ jobs:
           if errorlevel 1 exit /b 1
           cl /nologo /std:c++17 /EHsc /O2 /MT /LD capture_win.cpp /link /OUT:capture_win.dll strmiids.lib ole32.lib oleaut32.lib uuid.lib
           if errorlevel 1 exit /b 1
-          python -c "import directshow; directshow.load()"
+          fxc /nologo /T cs_5_0 /E main /O3 /Fh nis_shader.h /Vn nisCode NIS/NIS_Main.hlsl
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /MT /LD nis_win.cpp /link /OUT:nis_win.dll d3d11.lib
+          if errorlevel 1 exit /b 1
+          python -c "import directshow, scaling; directshow.load(); scaling.test_shader()"
 
       - name: Build unpacked Windows app
         shell: pwsh
         run: |
           $avlibs = python -c "import av,pathlib; print(pathlib.Path(av.__file__).resolve().parent.parent / 'av.libs')"
-          python -m PyInstaller --collect-all av --add-binary "$avlibs;av.libs" --noconfirm --clean --onedir --noupx --add-binary "capture_win.dll;." --windowed --name GtaUmerla --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging --collect-all ctranslate2 --collect-all sentencepiece --collect-all cv2_enumerate_cameras --add-data "detail_weights.json;." main.py
+          python -m PyInstaller --collect-all av --add-binary "$avlibs;av.libs" --noconfirm --clean --onedir --noupx --add-binary "capture_win.dll;." --add-binary "nis_win.dll;." --add-data "NIS/LICENSE.txt;NIS" --windowed --name GtaUmerla --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging --collect-all ctranslate2 --collect-all sentencepiece --collect-all cv2_enumerate_cameras --add-data "detail_weights.json;." main.py
           if ($LASTEXITCODE -ne 0) { throw "App build failed" }
           if (!(Test-Path "dist\GtaUmerla\_internal\PIL\_imaging*.pyd")) { throw "Missing Pillow extension" }
 
@@ -148,20 +152,12 @@ jobs:
             ### Русский
             Скачайте **GtaUmerla.exe** из Assets. Это установщик для Windows 11 x64. Выберите папку, затем запускайте приложение через меню «Пуск».
 
-            - Установка один раз вместо распаковки в TEMP при каждом запуске. Для сохранения обновлений имя установщика осталось прежним.
-            - Новый источник **DirectShow** выбирает режимы карты напрямую. «Авто» начинает с него. Доступны DS · MJPEG, DS · YUY2 и DS · NV12. Перед захватом закройте OBS и Streamlabs.
-
-            - **Full HD** · Выберите USB3 Video, закройте OBS и оставьте 1080p 60 → 30. Резервный захват через FFmpeg, проверка разрешения, отсев чёрных кадров. Режим «Оригинал» обходит обработку.
-            - **NVIDIA** · Обнаружение через NVML и драйвер CUDA. Установка ускорения по желанию на вкладке GPU с тестом вычислений. Сбой датчика не блокирует определение карты.
-            - Компактные панели качества, цвета и мониторинга. Снимок текущего кадра в PNG.
-            - **USB 3.0** · Нажмите «Обновить», выберите карту по имени и нажмите «Подключить». При чёрном экране попробуйте 720p30. Исправлен запуск nvidia-smi с видимым окном консоли.
-            - Интерфейс Miami с полупрозрачными панелями и неоновыми градиентами.
-            - Нейрообработка яркости для снижения шума и коррекции деталей. При 0% фильтр выключен.
-            - Smart HUD распознаёт задания и субтитры. Выберите English и скачайте модель Argos один раз (196 МБ) для локального перевода EN → RU.
-            - F8 включает оверлей с графиком времени обработки. F11 открывает полный экран. Автоподбор качества учитывает выбранный бюджет кадра.
+            - Вкладка **Качество → NVIDIA Image Scaling**. Выберите «Скорость» ×1,25, «Баланс» ×1,5 или «Качество» ×2. Для 1080p режим ×2 даёт 3840×2160. Настройте резкость и сравните результат в A/B.
+            - NIS работает с готовым видео через Direct3D 11. Это пространственное масштабирование. DLSS требует данных игрового движка, недоступных по HDMI. При сбое NIS показывается CPU · Bicubic.
+            - Стеклянные кнопки и новое окно «Настройки». Для USB3 Video закройте OBS и выберите 1080p 60 → 30 и «Авто».
 
             ### English
-            Download **GtaUmerla.exe** below for Windows 11 x64. Choose the installation folder once and launch from Start. New native DirectShow source with explicit MJPEG, YUY2 and NV12 modes. GPU detection now supports NVML and direct CUDA queries. Use GPU → Set up CUDA while disconnected to install optional acceleration. Select your USB capture device by name. Auto mode tries 1080p60 then 1080p30 with native DirectShow, FFmpeg and OpenCV. Miami Studio adds neural detail restoration, HUD region selection, optional offline English-to-Russian subtitle translation, an F8 performance overlay and adjustable processing budgets. English and Russian OCR are bundled. CUDA remains optional.
+            Download **GtaUmerla.exe** for Windows x64. Choose the installation folder and launch from Start. Open Quality → NVIDIA Image Scaling for 1.25×, 1.5× or 2× scaling, adjustable sharpness and A/B comparison. Uses the NVIDIA Image Scaling SDK via D3D11 with a labeled CPU fallback. HDMI video lacks the engine inputs needed for DLSS. New glass controls and capture settings dialog.
 
             [Инструкция / Guide](https://github.com/TechNoLimitDEV/GtaUmerla#readme) · [Issues](https://github.com/TechNoLimitDEV/GtaUmerla/issues)
 

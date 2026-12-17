@@ -26,7 +26,21 @@
 3. По умолчанию приложение запрашивает **1920×1080 при 60 FPS**, затем 30 FPS. Режим 640×480 отклоняется. Если карта работает в OBS, закройте OBS перед подключением. Проверьте «1080p30» с FFmpeg, MJPEG или YUY2. Режимы 720p доступны вручную. Фактическое разрешение отображается в блоке «Видеовход».
 4. Если карта видна, но сигнала нет, проверьте источник вне приложения в «Камере» Windows, затем закройте её. Для игровой трансляции проверьте совместимость HDMI-сигнала и HDCP. Защищённые видеосервисы не предназначены для захвата.
 
-## Что нового в 0.5.4 BETA
+## Масштабирование в 0.6.0 BETA
+
+Выберите **Качество → NVIDIA Image Scaling**. Включится просмотр с обработкой. Сравните половины кадра в A/B, настройте резкость и сохраните PNG в выходном разрешении. «Оригинал» временно отключает эффекты и масштабирование. Параметры входа и частота захвата остаются прежними.
+
+| Режим приложения | Масштаб | Выход при 1920 × 1080 |
+| --- | --- | --- |
+| Скорость | ×1,25 | 2400 × 1350 |
+| Баланс | ×1,5 | 2880 × 1620 |
+| Качество | ×2 | 3840 × 2160 |
+
+Под регулятором резкости показаны выходной размер и активный алгоритм. **NIS · D3D11** использует [NVIDIA Image Scaling SDK](https://github.com/NVIDIAGameWorks/NVIDIAImageScaling/tree/35e13ba316c98eeecf16f37eae70ce88019911f6) для SDR-видео. [Лицензия MIT](NIS/LICENSE.txt). CUDA не требуется. **CPU · Bicubic** включается при недоступности NIS. Если кадры задерживаются, уменьшите коэффициент или отключите масштабирование.
+
+[DLSS Super Resolution](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS.md) требует глубины и векторов движения от игры. По HDMI поступает уже готовое видео. NIS обрабатывает каждый кадр отдельно и не повышает FPS игры.
+
+## Захват и установка
 
 **Установка.** Приложение и его библиотеки устанавливаются один раз в выбранную папку. Настройки, загруженные модели и дополнительные компоненты остаются в профиле пользователя.
 
@@ -68,7 +82,9 @@ Tesseract с английскими и русскими моделями вхо�
 
 ## English
 
-**Miami Studio 0.5.4 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Run the installer, choose a folder and launch from Start. Keep the installed executable alongside its _internal directory. Auto starts with a native DirectShow capture graph and falls back to FFmpeg and OpenCV. Manual DirectShow formats include MJPEG, YUY2 and NV12. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. The default requests 1080p60 with a 1080p30 fallback. Close OBS first. Start in Original and select Enhanced for effects. Use HDMI passthrough to a TV for the lowest input latency.
+Select **Quality → NVIDIA Image Scaling** for D3D11 spatial upscaling with adjustable sharpness. Performance, Balanced and Quality scale each dimension by 1.25×, 1.5× and 2×. The output label identifies CPU fallback. Original bypasses scaling. HDMI capture does not provide game motion vectors or depth for DLSS.
+
+**Miami Studio 0.6.0 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Run the installer, choose a folder and launch from Start. Keep the installed executable alongside its _internal directory. Auto starts with a native DirectShow capture graph and falls back to FFmpeg and OpenCV. Manual DirectShow formats include MJPEG, YUY2 and NV12. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. The default requests 1080p60 with a 1080p30 fallback. Close OBS first. Start in Original and select Enhanced for effects. Use HDMI passthrough to a TV for the lowest input latency.
 
 - **Quality / Color** offers seven presets and a CPU neural filter for detail and noise. Set strength to zero to bypass it. The network is trained on procedural edges and noise. Its weights and [training script](tools/train_detail.py) are included in this repository.
 - **HUD** uses bundled English and Russian OCR. For offline English-to-Russian subtitles choose English and download the optional Argos model once (196 MB, SHA-256 checked). Frames and recognized text stay on your PC. Text recognition and translations may be inaccurate.

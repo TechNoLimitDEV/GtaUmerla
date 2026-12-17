@@ -6,6 +6,7 @@ from collections import deque
 import cv2
 import usb_capture
 import gpu_probe
+from scaling import VideoScaler, RATIOS
 from studio_engine import MODEL, ModelDownload, RussianTranslator, scan_hud, restore, detail_table
 import numpy as np
 import psutil
@@ -25,11 +26,11 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequ
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtCore import QUrl, QPoint, QLocale, QSize, QTimer
 from PySide6.QtWidgets import QSizePolicy, QButtonGroup, QTabWidget
-from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPushButton,
+from PySide6.QtWidgets import (QApplication, QDialog, QMainWindow, QWidget, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
-APP_VERSION = "0.5.4 BETA"
+APP_VERSION = "0.6.0 BETA"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GtaUmerla"
 APP_DIR.mkdir(parents=True, exist_ok=True)
 CUDA_RUNTIME_DIR = APP_DIR / "cuda_runtime_v14"
@@ -750,6 +751,7 @@ class CaptureWorker(QThread):
         self.rng=np.random.default_rng()
         self.proc=psutil.Process(os.getpid())
         self.engine=None
+        self.scaler=VideoScaler()
         self.adaptive=AdaptiveQualityController()
     def configure(self,opts,mode,low_latency,auto_optimize=None):
         with self.lock:
@@ -767,6 +769,9 @@ class CaptureWorker(QThread):
         except Exception as exc:
             if not self.stop_event.is_set():
                 self.status.emit(str(exc)[:180],False)
+
+        finally:
+            self.scaler.close()
 
     def capture(self):
         n=0
@@ -809,6 +814,9 @@ class CaptureWorker(QThread):
                 if self.engine is None:
                     self.engine=NvidiaPerformanceEngine()
                 processed=self.engine.process(original,effective,self.rng)
+            scale=opts.get("scale",0) if mode!="Original" else 0
+            processed=self.scaler.process(processed,scale,opts.get("sharpness",35))
+            h,w=processed.shape[:2]
             elapsed=(time.perf_counter()-start)*1000
             frame_times.append(elapsed)
             self.adaptive.observe(elapsed,target_ms,auto)
@@ -823,6 +831,8 @@ class CaptureWorker(QThread):
             if mode=="Original":
                 display=original
             elif mode=="A/B":
+                if scale:
+                    original=cv2.resize(original,(w,h),interpolation=cv2.INTER_LINEAR)
                 display=processed.copy()
                 cut=display.shape[1]//2
                 display[:,:cut]=original[:,:cut]
@@ -848,6 +858,7 @@ class CaptureWorker(QThread):
                 p95=float(np.percentile(frame_times,95)) if frame_times else elapsed
                 cuda_state="ACTIVE / АКТИВНО" if cuda_frames else ("AVAILABLE / ДОСТУПНО" if self.engine and self.engine.cuda_available else "OFF / ВЫКЛ")
                 self.metrics.emit({
+                    "scale_info":f"{w} × {h}  ·  {self.scaler.backend or '1:1'}",
                     "samples":list(frame_times),
                     "budget":target_ms,
                     "neural":effective.get("neural",0),
@@ -876,36 +887,38 @@ def local(en, ru):
 
 
 STUDIO_STYLE = """
-QMainWindow {background:#100c26}
-QWidget#studio {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #211835,stop:.38 #100e24,stop:.7 #15112e,stop:1 #371d39)}
+QMainWindow,QDialog {background:#161426}
+QWidget#studio {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #111020,stop:.38 #100e24,stop:.7 #15112e,stop:1 #392034)}
 QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget, QStackedWidget {background:transparent}
 QLabel#edition {color:#ff9acd;font-size:12px;letter-spacing:2px;font-weight:700}
 QLabel#signal {color:#ffe6fd;background:#372645;border-radius:10px;padding:6px 11px}
-QPushButton[preset="true"] {text-align:left;padding:7px 8px;font-weight:600}
+QPushButton[preset="true"] {text-align:left;padding:5px 7px;font-weight:600}
 QToolTip {background:#261938;color:white;border:1px solid #705998}
 QWidget {color:#eff3ff; font-family:"Segoe UI"; font-size:13px}
 QLabel {background:transparent}
-QFrame#panel {background:rgba(22,20,42,224); border:1px solid #3b3354; border-radius:10px}
+QFrame#panel {background:rgba(27,26,45,220); border:1px solid #39364d; border-radius:10px}
 QLabel#brand {font-size:19px; font-weight:800}
 QLabel#muted {color:#c2b6d8}
 QLabel#section {font-weight:700; font-size:14px}
 QLabel#metricValue {font-weight:700; font-size:18px; color:#9bf5df}
 QLabel#number {background:#352948; border-radius:5px; padding:3px; color:#b9fff0}
-QPushButton, QComboBox, QSpinBox, QLineEdit {background:#292641; border:1px solid #483963; border-radius:7px; padding:6px 9px}
-QComboBox QAbstractItemView {background:#292641; selection-background-color:#3b5165}
-QPushButton:hover, QComboBox:hover, QSpinBox:hover {background:#412e63; border-color:#cd82ff}
-QPushButton:checked, QTabBar::tab:selected {color:#ffd8fc; background:#422252; border:1px solid #d677ce}
-QPushButton#primary {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #ff84c2, stop:1 #bc96ff);color:#1b0e2d; font-weight:700}
-QPushButton#primary:hover {background:#a6ffeb}
-QPushButton:focus, QComboBox:focus, QSpinBox:focus, QCheckBox:focus {border:1px solid #b6a5ff}
-QPushButton#primary:disabled, QPushButton:disabled {color:#8995ac; background:#241c39}
+QPushButton, QComboBox, QSpinBox, QLineEdit {background:#242338; border:1px solid #403e56; border-radius:7px; padding:5px 9px}
+QComboBox QAbstractItemView {background:#242338; selection-background-color:#3b5165}
+QPushButton {border:1px solid rgba(195,191,238,65);border-top-color:rgba(255,255,255,122);border-radius:11px;background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(235,232,255,56),stop:.48 rgba(177,169,237,29),stop:.52 rgba(143,130,206,25),stop:1 rgba(192,177,227,40))}
+QPushButton:hover, QComboBox:hover, QSpinBox:hover {background:rgba(174,151,230,75);border-color:#d6c9fe}
+QPushButton:checked, QTabBar::tab:selected {color:#ffe7d8; background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(255,171,121,77),stop:1 rgba(247,101,171,53));border:1px solid #ff9d95}
+QPushButton#primary {background:qlineargradient(x1:0,y1:0,x2:1,y2:.35,stop:0 #ffd2a6,stop:.45 #ffa68a,stop:1 #ff89ab);border:1px solid #ffd3bf;color:#251425;font-weight:700}
+QPushButton#primary:hover {background:#ffd1bc}
+QPushButton:focus, QComboBox:focus, QSpinBox:focus {border:1px solid #b6a5ff}
+QPushButton:pressed, QPushButton#primary:pressed {background:#665678;color:white}
+QPushButton#primary:disabled, QPushButton:disabled {color:#928da6;background:rgba(115,110,146,30);border-color:#39364d}
 QTabWidget::pane, QScrollArea {border:0}
-QTabBar::tab {background:rgba(22,20,42,224); color:#b8c5dc; border-radius:7px; padding:8px 6px; margin:0 2px; border:1px solid transparent}
+QTabBar::tab {background:rgba(27,26,45,220); color:#b8c5dc; border-radius:7px; padding:8px 6px; margin:0 2px; border:1px solid transparent}
 QTabBar::tab:hover {color:white; border-color:#62779a}
 QCheckBox {spacing:8px}
 QSlider::groove:horizontal {height:4px; background:#504064; border-radius:2px}
-QSlider::sub-page:horizontal {background:#ea70ce; border-radius:2px}
-QSlider::handle:horizontal {background:#ffe3fa; width:14px; margin:-5px 0; border-radius:7px}
+QSlider::sub-page:horizontal {background:#ff947e; border-radius:2px}
+QSlider::handle:horizontal {background:#fff4ed; width:14px; margin:-5px 0; border-radius:7px}
 QSlider::handle:horizontal:focus {background:#ccaaff}
 QScrollBar:vertical {background:#170f28; width:8px}
 QScrollBar::handle:vertical {background:#805c9b; border-radius:4px; min-height:30px}
@@ -1095,6 +1108,32 @@ class Monitor(QLabel):
         p.end()
 
 
+class Switch(QCheckBox):
+    def __init__(self,text):
+        super().__init__(text)
+        self.setMinimumHeight(24)
+        self.setCursor(Qt.PointingHandCursor)
+    def sizeHint(self):
+        return super().sizeHint()+QSize(25,4)
+    def hitButton(self,pos):
+        return self.rect().contains(pos)
+    def paintEvent(self,event):
+        p=QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        if not self.isEnabled(): p.setOpacity(.45)
+        p.setPen(QColor("#fff1e1" if self.hasFocus() else "#e5e4f3"))
+        p.drawText(self.rect().adjusted(0,0,-42,0),Qt.AlignVCenter|Qt.AlignLeft,self.text())
+        x=self.width()-37
+        y=self.height()//2-9
+        p.setPen(QColor("#fff6ee" if self.hasFocus() else "#78758e"))
+        p.setBrush(QColor("#ff9b8f" if self.isChecked() else "#383649"))
+        p.drawRoundedRect(x,y,35,18,9,9)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#2a1831" if self.isChecked() else "#f3f2ff"))
+        p.drawEllipse(x+(19 if self.isChecked() else 3),y+3,12,12)
+        p.end()
+
+
 class SliderRow(QWidget):
     changed=Signal()
     def __init__(self,key,label,lo,hi,value):
@@ -1196,10 +1235,10 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         root.addLayout(header)
         logo = QLabel()
-        logo.setPixmap(make_hero_art(256,256).scaled(42,42,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        logo.setPixmap(make_hero_art(256,256).scaled(32,32,Qt.KeepAspectRatio,Qt.SmoothTransformation))
         header.addWidget(logo)
         label(header, "GtaUmerla", "brand")
-        label(header, APP_VERSION, "edition")
+        self.edition=label(header, APP_VERSION, "edition")
         header.addStretch()
         self.device=QComboBox()
         self.device.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -1214,6 +1253,7 @@ class MainWindow(QMainWindow):
         self.stop_button.setEnabled(False)
         self.snap=action(header,local("Screenshot","Снимок"),self.save_frame)
         self.snap.setEnabled(False)
+        action(header,local("Settings","Настройки"),self.settings_dialog)
         self.last_image=None
 
         body = QHBoxLayout()
@@ -1326,8 +1366,8 @@ class MainWindow(QMainWindow):
             frame = self.panel()
             page.addWidget(frame)
             layout = QVBoxLayout(frame)
-            layout.setContentsMargins(15,15,15,15)
-            layout.setSpacing(11)
+            layout.setContentsMargins(12,11,12,11)
+            layout.setSpacing(8)
             label(layout,title,"section")
             return layout
 
@@ -1336,6 +1376,23 @@ class MainWindow(QMainWindow):
         hud = tab("HUD")
         stats = tab("GPU")
         profiles = tab(local("Profiles","Профили"))
+        sr=card(effects,local("Super resolution","Масштабирование"))
+        line=QHBoxLayout()
+        sr.addLayout(line)
+        self.nis=Switch("NVIDIA Image Scaling")
+        line.addWidget(self.nis)
+        self.scale_mode=QComboBox()
+        for title,factor in zip((local("Performance","Скорость"),local("Balanced","Баланс"),local("Quality","Качество")),RATIOS[1:]):
+            self.scale_mode.addItem(f"{title}   ·   ×{factor:g}")
+        self.scale_mode.setCurrentIndex(1)
+        sr.addWidget(self.scale_mode)
+        self.sharpness=SliderRow("sharpness",local("Sharpness","Резкость"),0,100,35)
+        sr.addWidget(self.sharpness)
+        self.output_info=label(sr,local("Output  ·  Original","Выход  ·  Оригинал"))
+        self.nis.toggled.connect(self.change_scale)
+        self.scale_mode.currentIndexChanged.connect(self.change_scale)
+        self.sharpness.changed.connect(self.push)
+        self.sharpness.setEnabled(False)
         neural = card(effects,local("Neural detail","Нейрообработка"))
         self.rows["neural"]=SliderRow("neural",local("Denoise + detail","Шум и детали"),0,100,55)
         self.rows["neural"].changed.connect(self.push)
@@ -1395,7 +1452,7 @@ class MainWindow(QMainWindow):
         self.advanced_toggle.setChecked(True)
 
         hc = card(hud,local("Mission text","Текст заданий"))
-        self.hud_enabled = QCheckBox(local("Enable Smart HUD","Включить Smart HUD"))
+        self.hud_enabled = Switch(local("Enable Smart HUD","Включить Smart HUD"))
         self.hud_enabled.setChecked(self.translate_enabled_at_start())
         self.hud_enabled.toggled.connect(self.toggle_hud)
         hc.addWidget(self.hud_enabled)
@@ -1410,7 +1467,7 @@ class MainWindow(QMainWindow):
                           (local("Full screen","Весь экран"),"full")]:
             self.scan_area.addItem(title,key)
         hc.addWidget(self.scan_area)
-        self.translate=QCheckBox(local("Offline translation · EN → RU","Локальный перевод · EN → RU"))
+        self.translate=Switch(local("Offline translation · EN → RU","Локальный перевод · EN → RU"))
         hc.addWidget(self.translate)
         self.download=None
         self.download_button=action(hc,local("Download Argos · 196 MB","Скачать Argos · 196 МБ"),self.start_model_download)
@@ -1440,11 +1497,11 @@ class MainWindow(QMainWindow):
         self.frame_target.currentIndexChanged.connect(self.push)
         label(ge,local("Processing budget","Цель обработки"))
         ge.addWidget(self.frame_target)
-        self.auto_optimize = QCheckBox(local("Adaptive quality","Адаптивное качество"))
+        self.auto_optimize = Switch(local("Adaptive quality","Адаптивное качество"))
         self.auto_optimize.setChecked(True)
         self.auto_optimize.toggled.connect(self.push)
         neural.addWidget(self.auto_optimize)
-        self.osd=QCheckBox(local("Show overlay · F8","Показывать оверлей · F8"))
+        self.osd=Switch(local("Show overlay · F8","Показывать оверлей · F8"))
         self.osd.toggled.connect(self.refresh_overlay)
         neural.addWidget(self.osd)
         label(ge,local("Processing time · last 120 frames","Время обработки · 120 кадров"))
@@ -1503,6 +1560,7 @@ class MainWindow(QMainWindow):
     def resizeEvent(self,event):
         super().resizeEvent(event)
         if hasattr(self,"tabs") and hasattr(self,"osd"):
+            self.edition.setVisible(self.width()>=1120)
             self.graph_card.setVisible(self.width()>=1100)
             self.tabs.setFixedWidth(max(332,min(398,self.width()// 3-10)))
             self.refresh_overlay()
@@ -1651,8 +1709,71 @@ class MainWindow(QMainWindow):
         self.auto_optimize.setChecked(True)
         QMessageBox.information(self,"NVIDIA Auto Tune",f"Applied conservative settings / Применены безопасные настройки {tier.upper()} для {self.gpu.get('name','NVIDIA GPU')} ({v/1024:.1f} GB VRAM). CUDA is used only when compatible / CUDA используется только при наличии совместимой среды; otherwise CPU fallback / иначе включается CPU fallback. No FPS guarantee / FPS не гарантируется.")
         self.push()
+    def change_scale(self):
+        enabled=self.nis.isChecked()
+        self.sharpness.setEnabled(enabled)
+        if enabled and self.mode=="Original":
+            self.mode_group.buttons()[1].click()
+        self.output_info.setText(local("Waiting for frames","Ожидание кадров") if enabled else "1:1")
+        self.push()
+
+    def settings_dialog(self):
+        dialog=QDialog(self)
+        dialog.setWindowTitle(local("Video settings","Настройки видео"))
+        dialog.setMinimumWidth(445)
+        box=QVBoxLayout(dialog)
+        box.setContentsMargins(22,20,22,20)
+        box.setSpacing(13)
+        title=QLabel(local("Video capture","Захват видео"))
+        title.setObjectName("brand")
+        box.addWidget(title)
+        def chooser(name,source):
+            row=QHBoxLayout()
+            box.addLayout(row)
+            row.addWidget(QLabel(name),1)
+            field=QComboBox()
+            field.addItems([source.itemText(i) for i in range(source.count())])
+            field.setCurrentIndex(source.currentIndex())
+            field.setEnabled(source.isEnabled())
+            field.setFixedWidth(226)
+            row.addWidget(field)
+            return field
+        inputs=[self.device,self.input_mode,self.codec,self.frame_target,self.scale_mode]
+        fields=[chooser(name,control) for name,control in zip(
+            [local("Source","Источник"),local("Resolution / FPS","Разрешение / FPS"),
+             local("Capture method","Метод захвата"),local("Frame budget","Цель обработки"),
+             local("Scaling mode","Масштабирование")],inputs)]
+        switches=[]
+        for control in (self.nis,self.auto_optimize,self.osd,self.latency):
+            switch=Switch(control.text())
+            switch.setChecked(control.isChecked())
+            box.addWidget(switch)
+            switches.append((switch,control))
+        buttons=QHBoxLayout()
+        box.addLayout(buttons)
+        buttons.addStretch()
+        cancel=QPushButton(local("Cancel","Отмена"))
+        cancel.clicked.connect(dialog.reject)
+        buttons.addWidget(cancel)
+        start=self.connect_button.isEnabled()
+        save=QPushButton(local("Start capture","Начать захват") if start else local("Apply","Применить"))
+        save.setObjectName("primary")
+        save.setDefault(True)
+        save.clicked.connect(dialog.accept)
+        buttons.addWidget(save)
+        if dialog.exec():
+            for switch,control in switches:
+                if control.isChecked()!=switch.isChecked(): control.click()
+            for field,source in zip(fields,inputs):
+                if field.isEnabled(): source.setCurrentIndex(field.currentIndex())
+            if start: self.connect_capture()
+        dialog.deleteLater()
+
     def options(self):
-        d={k:r.get() for k,r in self.rows.items()}; d["lut"]=self.lut.currentText(); return d
+        d={k:r.get() for k,r in self.rows.items()}; d["lut"]=self.lut.currentText()
+        d["scale"]=self.scale_mode.currentIndex()+1 if self.nis.isChecked() else 0
+        d["sharpness"]=self.sharpness.get()
+        return d
     def push(self):
         if self.worker and self.worker.isRunning():
             self.worker.configure(dict(self.options(),target=self.frame_target.currentData()),self.mode,self.low_latency,self.auto_optimize.isChecked())
@@ -1840,6 +1961,7 @@ class MainWindow(QMainWindow):
         self.hud_overlay.clear()
         self.hud_overlay.hide()
         self.hud_text_label.setText("—")
+        self.output_info.setText(local("No frames","Нет кадров"))
         self.last_metrics = {}
         self.strip_graph.set_data([],16.67)
         self.chart.set_data([],16.67)
@@ -1902,6 +2024,7 @@ class MainWindow(QMainWindow):
         if self.worker is None or self.sender() != self.worker:
             return
         self.last_metrics=m
+        if "scale_info" in m:self.output_info.setText(m["scale_info"])
         self.refresh_overlay()
         if "samples" in m:
             self.chart.set_data(m["samples"],m["budget"])
@@ -2006,6 +2129,8 @@ def run_self_test():
             import directshow
             import PIL._imaging
             directshow.load()
+            from scaling import test_shader
+            test_shader()
             import av
             assert "dshow" in av.formats_available
         assert ctranslate2.Translator and sentencepiece.SentencePieceProcessor
@@ -2053,7 +2178,7 @@ def run_self_test():
 
 def main():
     app=QApplication(sys.argv); app.setStyle("Fusion")
-    splash=QLabel("GtaUmerla  ·  0.5.4 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
+    splash=QLabel("GtaUmerla  ·  0.6.0 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
     splash.setWindowFlags(Qt.SplashScreen|Qt.FramelessWindowHint); splash.setAlignment(Qt.AlignCenter)
     splash.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10152d,stop:0.55 #20213a,stop:1 #101d29);color:#75eed3;font:bold 22px 'Segoe UI';padding:48px;border:2px solid #d677ce;border-radius:18px")
     splash.show(); app.processEvents(); win=MainWindow()
