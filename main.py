@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPush
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
-APP_VERSION = "0.5.3 BETA"
+APP_VERSION = "0.5.4 BETA"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GtaUmerla"
 APP_DIR.mkdir(parents=True, exist_ok=True)
 CUDA_RUNTIME_DIR = APP_DIR / "cuda_runtime_v14"
@@ -115,7 +115,7 @@ def write_json(path, value):
 
 
 def resource_path(relative):
-    """Resolve a resource both in source runs and PyInstaller one-file builds."""
+    """Locate installed resources or the source checkout."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     return base / relative
 
@@ -1205,15 +1205,21 @@ class MainWindow(QMainWindow):
         heading.addWidget(self.input_mode)
         self.codec=QComboBox()
         self.codec.addItem(local("Auto","Авто"),"auto")
-        for name,key in (("FFmpeg","ffmpeg"),("MJPEG","MJPG"),("YUY2","YUY2"),("NV12","NV12")):
+        self.codec.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.codec.setMinimumWidth(104)
+        self.codec.view().setMinimumWidth(205)
+        self.codec.currentTextChanged.connect(self.codec.setToolTip)
+        for name,key in (("DirectShow","native"),("DS · MJPEG","native-MJPG"),
+                         ("DS · YUY2","native-YUY2"),("DS · NV12","native-NV12"),
+                         ("FFmpeg","ffmpeg"),("MJPEG","MJPG"),("YUY2","YUY2"),("NV12","NV12")):
             self.codec.addItem(name,key)
-        self.codec.setToolTip(local("Capture backend or USB format","Способ захвата или формат USB"))
+        self.codec.setToolTip(local("Auto starts with native DirectShow","Авто начинает с прямого захвата DirectShow"))
         heading.addWidget(self.codec)
         heading.addStretch()
-        self.latency = action(heading, local("Low latency","Низкая задержка"), self.toggle_latency)
+        self.latency = action(heading, local("Low latency","Малая задержка"), self.toggle_latency)
         self.latency.setCheckable(True)
         self.latency.setToolTip(local("Temporarily disable grain and fog","Временно отключить зерно и туман"))
-        action(heading, local("Fullscreen  F11","На весь экран  F11"), self.open_fullscreen)
+        action(heading, local("Fullscreen F11","Экран F11"), self.open_fullscreen)
         self.source_info=QLabel()
         self.source_info.setObjectName("muted")
         self.source_info.setWordWrap(True)
@@ -1964,6 +1970,9 @@ def run_self_test():
         import ctranslate2, sentencepiece, pynvml
         if sys.platform=="win32":
             from cv2_enumerate_cameras.windows_backend import cameras_generator
+            import directshow
+            import PIL._imaging
+            directshow.load()
             import av
             assert "dshow" in av.formats_available
         assert ctranslate2.Translator and sentencepiece.SentencePieceProcessor
@@ -2005,7 +2014,7 @@ def run_self_test():
 
 def main():
     app=QApplication(sys.argv); app.setStyle("Fusion")
-    splash=QLabel("GtaUmerla  ·  0.5.3 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
+    splash=QLabel("GtaUmerla  ·  0.5.4 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
     splash.setWindowFlags(Qt.SplashScreen|Qt.FramelessWindowHint); splash.setAlignment(Qt.AlignCenter)
     splash.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10152d,stop:0.55 #20213a,stop:1 #101d29);color:#75eed3;font:bold 22px 'Segoe UI';padding:48px;border:2px solid #d677ce;border-radius:18px")
     splash.show(); app.processEvents(); win=MainWindow()

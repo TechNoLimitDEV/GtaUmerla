@@ -5,6 +5,7 @@ import re
 import sys
 import threading
 import time
+import directshow
 import cv2
 import numpy as np
 
@@ -90,6 +91,13 @@ class NativeVideo:
 
 def profiles(device,mode,route):
     for fmt in MODES[mode]:
+        if any(api==cv2.CAP_DSHOW for api,_ in device.routes):
+            if route in ("auto","native"):
+                yield fmt,-2,0,None
+            elif route.startswith("native-"):
+                yield fmt,-2,0,route.split("-")[1]
+        if route.startswith("native"):
+            continue
         if route in ("auto","ffmpeg") and any(api==cv2.CAP_DSHOW for api,_ in device.routes):
             yield fmt,-1,0,None
         if route=="ffmpeg":
@@ -110,9 +118,9 @@ def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
             break
         if stop.is_set():
             return
-        if api==-1 and emulate:
+        if api<0 and emulate:
             continue
-        backend={-1:"FFmpeg",cv2.CAP_DSHOW:"DirectShow",cv2.CAP_MSMF:"Media Foundation"}[api]
+        backend={-2:"DirectShow Native",-1:"FFmpeg",cv2.CAP_DSHOW:"DirectShow",cv2.CAP_MSMF:"Media Foundation"}[api]
         profile=f"{fourcc or 'UVC'} {fmt[1]}p{fmt[2]}"
         progress(backend+" · "+profile)
         inbox=queue.Queue(maxsize=1)
@@ -121,10 +129,15 @@ def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
         def pump(api=api,index=index,fmt=fmt,fourcc=fourcc,box=inbox,abort=cancelled):
             cap=None
             try:
-                cap=NativeVideo(device,fmt) if api==-1 else open_fn(index,api)
+                if api==-2:
+                    cap=directshow.VideoSource(device,fmt,fourcc)
+                elif api==-1:
+                    cap=NativeVideo(device,fmt)
+                else:
+                    cap=open_fn(index,api)
                 if abort.is_set() or not cap.isOpened():
                     return
-                if api!=-1:
+                if api>=0:
                     width,height,fps=fmt
                     if fourcc:
                         cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*fourcc))

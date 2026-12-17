@@ -16,19 +16,21 @@
 ## Быстрый старт
 
 1. Подключите PS5 к HDMI-входу карты захвата, а карту к компьютеру с Windows 11 x64. Для минимальной задержки выведите изображение на телевизор через HDMI passthrough.
-2. В [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) откройте последний релиз и скачайте **GtaUmerla.exe** из Assets. ZIP с исходниками и артефакты Actions для запуска не нужны.
+2. В [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) откройте последний релиз и скачайте **GtaUmerla.exe** из Assets. Это установщик. Выберите папку, завершите установку и запускайте GtaUmerla через «Пуск». Не переносите внутренний EXE отдельно от папки _internal.
 3. Нажмите **Обновить**, выберите USB-карту **по названию** (например, USB Video или HDMI Capture), оставьте **1080p 60 → 30** и **Авто** и нажмите **Подключить**. Дождитесь LIVE. Сначала проверьте «Оригинал». Чтобы включить эффекты, нажмите «С обработкой» и выберите Clean HDR Lite или Performance. Сравните результат с оригиналом в режиме A/B.
 
 ### Если на ноутбуке чёрный экран
 
 1. Проверьте подключение **PS5 → HDMI IN карты → USB 3.0 ноутбука**. В списке выберите карту, а не встроенную веб-камеру. После переподключения нажмите «Обновить».
 2. Закройте OBS, «Камеру» и другие программы захвата. В параметрах конфиденциальности Windows проверьте разрешение для классических приложений на доступ к камере.
-3. По умолчанию приложение запрашивает **1920×1080 при 60 FPS**, затем 30 FPS. Режим 640×480 отклоняется. Если карта работает в OBS, закройте OBS перед подключением. Проверьте «1080p30» с FFmpeg, MJPEG или YUY2. Режимы 720p доступны вручную. Фактическое разрешение отображается над видео.
+3. По умолчанию приложение запрашивает **1920×1080 при 60 FPS**, затем 30 FPS. Режим 640×480 отклоняется. Если карта работает в OBS, закройте OBS перед подключением. Проверьте «1080p30» с FFmpeg, MJPEG или YUY2. Режимы 720p доступны вручную. Фактическое разрешение отображается в блоке «Видеовход».
 4. Если карта видна, но сигнала нет, проверьте источник вне приложения в «Камере» Windows, затем закройте её. Для игровой трансляции проверьте совместимость HDMI-сигнала и HDCP. Защищённые видеосервисы не предназначены для захвата.
 
-## Что нового в 0.5.3 BETA
+## Что нового в 0.5.4 BETA
 
-**Видео.** Захват по имени через FFmpeg, резервные DirectShow и Media Foundation. Для запуска LIVE требуются три непустых кадра выбранного разрешения. В режиме «Оригинал» нейрофильтр и эффекты отключены.
+**Установка.** Приложение и его библиотеки устанавливаются один раз в выбранную папку. Настройки, загруженные модели и дополнительные компоненты остаются в профиле пользователя.
+
+**Видео.** Новый модуль DirectShow подключается к устройству через Windows, выбирает доступный режим карты и передаёт последний кадр в приложение. «Авто» пробует DirectShow первым, затем FFmpeg и OpenCV. Для ручной проверки выберите DirectShow, DS · MJPEG, DS · YUY2 или DS · NV12. Закройте OBS и Streamlabs, чтобы освободить карту. Для запуска LIVE требуются три непустых кадра выбранного разрешения. В режиме «Оригинал» нейрофильтр и эффекты отключены.
 
 **USB и NVIDIA на ноутбуках.** Захват работает без установки CUDA. Приложение проверяет NVML, CUDA Driver и затем NVIDIA SMI. Отсутствие показаний температуры или загрузки больше не исключает видеокарту из списка. Во время захвата мониторинг работает через NVML без вызовов консольных утилит.
 
@@ -46,7 +48,7 @@
 
 Включите английские субтитры в игре. В **HUD** включите Smart HUD и выберите **English**, нажмите **Скачать Argos · 196 МБ** и дождитесь проверки SHA-256. Переключатель **Локальный перевод · EN → RU** включится после загрузки. Перевод работает без интернета. Приложение читает видимый текст и не распознаёт звук. При пропусках попробуйте «Только субтитры» и увеличьте шрифт в игре.
 
-Tesseract с английскими и русскими моделями входит в EXE. [Модель Argos EN → RU](https://community.libretranslate.com/t/new-argos-model-en-ru-and-ru-en/872/) хранится в `%LOCALAPPDATA%\GtaUmerla\translate-en_ru-1_9`. Кадры и распознанные строки обрабатываются локально. Загрузка модели, проверка релизов и необязательная установка CUDA используют интернет.
+Tesseract с английскими и русскими моделями входит в установщик. [Модель Argos EN → RU](https://community.libretranslate.com/t/new-argos-model-en-ru-and-ru-en/872/) хранится в `%LOCALAPPDATA%\GtaUmerla\translate-en_ru-1_9`. Кадры и распознанные строки обрабатываются локально. Загрузка модели, проверка релизов и необязательная установка CUDA используют интернет.
 
 ### Производительность
 
@@ -66,7 +68,7 @@ Tesseract с английскими и русскими моделями вхо�
 
 ## English
 
-**Miami Studio 0.5.3 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. The default requests 1080p60 with a 1080p30 fallback. Close OBS first. Start in Original and select Enhanced for effects. Use HDMI passthrough to a TV for the lowest input latency.
+**Miami Studio 0.5.4 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Run the installer, choose a folder and launch from Start. Keep the installed executable alongside its _internal directory. Auto starts with a native DirectShow capture graph and falls back to FFmpeg and OpenCV. Manual DirectShow formats include MJPEG, YUY2 and NV12. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. The default requests 1080p60 with a 1080p30 fallback. Close OBS first. Start in Original and select Enhanced for effects. Use HDMI passthrough to a TV for the lowest input latency.
 
 - **Quality / Color** offers seven presets and a CPU neural filter for detail and noise. Set strength to zero to bypass it. The network is trained on procedural edges and noise. Its weights and [training script](tools/train_detail.py) are included in this repository.
 - **HUD** uses bundled English and Russian OCR. For offline English-to-Russian subtitles choose English and download the optional Argos model once (196 MB, SHA-256 checked). Frames and recognized text stay on your PC. Text recognition and translations may be inaccurate.

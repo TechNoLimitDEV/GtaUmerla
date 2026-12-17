@@ -88,3 +88,37 @@ class USBTests(unittest.TestCase):
             self.assertEqual(attempts[0],60)
         finally:
             stream.close()
+
+    def test_native_first_with_full_hd_fallback(self):
+        from usb_capture import profiles
+        source=Input("USB3 Video","usb",[(cv2.CAP_DSHOW,1)])
+        self.assertEqual(list(profiles(source,"auto","native-MJPG")),
+            [((1920,1080,60),-2,0,"MJPG"),((1920,1080,30),-2,0,"MJPG")])
+        self.assertEqual(next(profiles(source,"auto","auto"))[1],-2)
+        self.assertEqual(list(profiles(Input("cam","cam",[(cv2.CAP_MSMF,1)]),"auto","native")),[])
+
+    def test_native_frame_and_close(self):
+        from unittest.mock import patch
+        from directshow import VideoSource
+        import ctypes
+        class FakeDLL:
+            closed=False
+            def video_open(self,name,ordinal,w,h,fps,fmt,result):
+                self.params=(name,ordinal,w,h,fps,fmt)
+                result._obj.value=9
+                return 0
+            def video_read(self,handle,data,size):
+                ctypes.memset(data,84,size)
+                return 1
+            def video_close(self,handle):
+                self.closed=True
+        dll=FakeDLL()
+        with patch("directshow.load",return_value=dll):
+            source=VideoSource(Input("USB3 Video","device",ordinal=1),(1920,1080,60),"YUY2")
+            ok,frame=source.read()
+            self.assertTrue(ok)
+            self.assertEqual(frame.shape,(1080,1920,3))
+            self.assertEqual(frame[0,0,0],84)
+            self.assertEqual(dll.params,("USB3 Video",1,1920,1080,60,int.from_bytes(b"YUY2","little")))
+            source.release()
+            self.assertTrue(dll.closed)

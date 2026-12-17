@@ -68,46 +68,52 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m unittest discover -s tests -v
 
-      - name: Build diagnostic EXE / Собрать диагностический EXE
+      - name: Build native DirectShow source
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /MT /LD capture_win.cpp /link /OUT:capture_win.dll strmiids.lib ole32.lib oleaut32.lib uuid.lib
+          if errorlevel 1 exit /b 1
+          python -c "import directshow; directshow.load()"
+
+      - name: Build unpacked Windows app
         shell: pwsh
         run: |
           $avlibs = python -c "import av,pathlib; print(pathlib.Path(av.__file__).resolve().parent.parent / 'av.libs')"
-          python -m PyInstaller --collect-all av --add-binary "$avlibs;av.libs" --noconfirm --clean --onefile --console --name GtaUmerlaSmoke --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging --collect-all ctranslate2 --collect-all sentencepiece --collect-all cv2_enumerate_cameras --add-data "detail_weights.json;." main.py
-          if (!(Test-Path "dist\GtaUmerlaSmoke.exe")) { throw "GtaUmerlaSmoke.exe was not created." }
-          if ((Get-Item "dist\GtaUmerlaSmoke.exe").Length -lt 30000000) { throw "Diagnostic EXE is unexpectedly small; bundled OCR may be missing." }
+          python -m PyInstaller --collect-all av --add-binary "$avlibs;av.libs" --noconfirm --clean --onedir --noupx --add-binary "capture_win.dll;." --windowed --name GtaUmerla --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging --collect-all ctranslate2 --collect-all sentencepiece --collect-all cv2_enumerate_cameras --add-data "detail_weights.json;." main.py
+          if ($LASTEXITCODE -ne 0) { throw "App build failed" }
+          if (!(Test-Path "dist\GtaUmerla\_internal\PIL\_imaging*.pyd")) { throw "Missing Pillow extension" }
 
-      - name: Smoke-test diagnostic EXE / Проверить диагностический EXE
-        shell: pwsh
-        run: |
-          $env:LOCALAPPDATA = Join-Path $PWD ".selftest-profile"
-          $env:QT_DEBUG_PLUGINS = "1"
-          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
-          & "$PWD\dist\GtaUmerlaSmoke.exe" --self-test
-          if ($LASTEXITCODE -ne 0) {
-            $log = Join-Path $env:LOCALAPPDATA "GtaUmerla\self_test.log"
-            if (Test-Path $log) { Get-Content $log }
-            throw "Diagnostic EXE self-test failed; inspect Qt/plugin and Python startup output above."
-          }
-
-      - name: Build final Windows GUI EXE / Собрать финальный GUI EXE
-        shell: pwsh
-        run: |
-          $avlibs = python -c "import av,pathlib; print(pathlib.Path(av.__file__).resolve().parent.parent / 'av.libs')"
-          python -m PyInstaller --collect-all av --add-binary "$avlibs;av.libs" --noconfirm --clean --onefile --windowed --name GtaUmerla --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging --collect-all ctranslate2 --collect-all sentencepiece --collect-all cv2_enumerate_cameras --add-data "detail_weights.json;." main.py
-          if (!(Test-Path "dist\GtaUmerla.exe")) { throw "GtaUmerla.exe was not created." }
-          if ((Get-Item "dist\GtaUmerla.exe").Length -lt 30000000) { throw "Final EXE is unexpectedly small; bundled OCR may be missing." }
-
-      - name: Check final EXE startup and digest
+      - name: Package Windows setup and test actual installed app
         id: binary
         shell: pwsh
         run: |
-          $env:LOCALAPPDATA = Join-Path $PWD ".selftest-profile"
-          $test = Start-Process -FilePath "$PWD\dist\GtaUmerla.exe" -ArgumentList "--self-test" -Wait -PassThru
-          if ($test.ExitCode -ne 0) {
-            Get-Content "$env:LOCALAPPDATA\GtaUmerla\self_test.log" -ErrorAction SilentlyContinue
-            throw "Final GUI self-test failed"
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup unavailable" }
           }
-          $digest = (Get-FileHash dist\GtaUmerla.exe -Algorithm SHA256).Hash.ToLower()
+          $version=(Get-Content VERSION -Raw).Trim()
+          & $iscc /Qp "/DStudioVersion=$version" setup.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          $target=Join-Path $env:RUNNER_TEMP "Тест установки\Miami Studio"
+          $installer=Join-Path $PWD "dist\GtaUmerla.exe"
+          $argsList='/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR="' + $target + '"'
+          $process=Start-Process -FilePath $installer -ArgumentList $argsList -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer failed $($process.ExitCode)" }
+          $env:LOCALAPPDATA=Join-Path $PWD ".selftest-profile"
+          $exe=Join-Path $target "GtaUmerla.exe"
+          if (!(Test-Path $exe)) { throw "Selected directory not used" }
+          foreach ($i in 1..2) {
+            $test=Start-Process -FilePath $exe -WorkingDirectory $target -ArgumentList "--self-test" -Wait -PassThru
+            if ($test.ExitCode -ne 0) {
+              Get-Content "$env:LOCALAPPDATA\GtaUmerla\self_test.log" -ErrorAction SilentlyContinue
+              throw "Installed application self-test failed"
+            }
+          }
+          $digest = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
           "digest=$digest" >> $env:GITHUB_OUTPUT
 
       - name: Read release version / Прочитать версию релиза
@@ -140,9 +146,12 @@ jobs:
             ![Miami Studio](https://raw.githubusercontent.com/TechNoLimitDEV/GtaUmerla/${{ github.sha }}/assets/miami-studio.png)
 
             ### Русский
-            Скачайте **GtaUmerla.exe** из Assets ниже. Сборка для Windows 11 x64.
+            Скачайте **GtaUmerla.exe** из Assets. Это установщик для Windows 11 x64. Выберите папку, затем запускайте приложение через меню «Пуск».
 
-            - **Full HD** · Выберите USB3 Video, закройте OBS и оставьте 1080p 60 → 30. Захват по имени через FFmpeg, проверка разрешения, отсев чёрных кадров. Режим «Оригинал» обходит обработку.
+            - Установка один раз вместо распаковки в TEMP при каждом запуске. Для сохранения обновлений имя установщика осталось прежним.
+            - Новый источник **DirectShow** выбирает режимы карты напрямую. «Авто» начинает с него. Доступны DS · MJPEG, DS · YUY2 и DS · NV12. Перед захватом закройте OBS и Streamlabs.
+
+            - **Full HD** · Выберите USB3 Video, закройте OBS и оставьте 1080p 60 → 30. Резервный захват через FFmpeg, проверка разрешения, отсев чёрных кадров. Режим «Оригинал» обходит обработку.
             - **NVIDIA** · Обнаружение через NVML и драйвер CUDA. Установка ускорения по желанию на вкладке GPU с тестом вычислений. Сбой датчика не блокирует определение карты.
             - Компактные панели качества, цвета и мониторинга. Снимок текущего кадра в PNG.
             - **USB 3.0** · Нажмите «Обновить», выберите карту по имени и нажмите «Подключить». При чёрном экране попробуйте 720p30. Исправлен запуск nvidia-smi с видимым окном консоли.
@@ -152,7 +161,7 @@ jobs:
             - F8 включает оверлей с графиком времени обработки. F11 открывает полный экран. Автоподбор качества учитывает выбранный бюджет кадра.
 
             ### English
-            Download **GtaUmerla.exe** below for Windows 11 x64. GPU detection now supports NVML and direct CUDA queries. Use GPU → Set up CUDA while disconnected to install optional acceleration. Select your USB capture device by name. Auto mode tries 1080p60 then 1080p30 with FFmpeg and OpenCV. Miami Studio adds neural detail restoration, HUD region selection, optional offline English-to-Russian subtitle translation, an F8 performance overlay and adjustable processing budgets. English and Russian OCR are bundled. CUDA remains optional.
+            Download **GtaUmerla.exe** below for Windows 11 x64. Choose the installation folder once and launch from Start. New native DirectShow source with explicit MJPEG, YUY2 and NV12 modes. GPU detection now supports NVML and direct CUDA queries. Use GPU → Set up CUDA while disconnected to install optional acceleration. Select your USB capture device by name. Auto mode tries 1080p60 then 1080p30 with native DirectShow, FFmpeg and OpenCV. Miami Studio adds neural detail restoration, HUD region selection, optional offline English-to-Russian subtitle translation, an F8 performance overlay and adjustable processing budgets. English and Russian OCR are bundled. CUDA remains optional.
 
             [Инструкция / Guide](https://github.com/TechNoLimitDEV/GtaUmerla#readme) · [Issues](https://github.com/TechNoLimitDEV/GtaUmerla/issues)
 
@@ -161,3 +170,4 @@ jobs:
           prerelease: true
           make_latest: false
           files: dist/GtaUmerla.exe
+

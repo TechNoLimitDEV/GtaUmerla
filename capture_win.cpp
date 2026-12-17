@@ -1,0 +1,198 @@
+// Standalone Windows DirectShow source. One graph per capture thread.
+#define NOMINMAX
+#include <windows.h>
+#include <dshow.h>
+#include <dvdmedia.h>
+#include <cstdlib>
+#include <wrl/client.h>
+#include <vector>
+#include <mutex>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <new>
+using Microsoft::WRL::ComPtr;
+
+// qedit.h is absent from current Windows SDKs. Declare the two COM interfaces.
+struct __declspec(uuid("0579154A-2B53-4994-B0D0-E773148EFF85")) GrabCallback : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE SampleCB(double, IMediaSample*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE BufferCB(double, BYTE*, long) = 0;
+};
+struct __declspec(uuid("6B652FFF-11FE-4FCE-92AD-0266B5D7C78F")) Grabber : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE SetOneShot(BOOL) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetMediaType(const AM_MEDIA_TYPE*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetConnectedMediaType(AM_MEDIA_TYPE*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetBufferSamples(BOOL) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetCurrentBuffer(long*,long*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetCurrentSample(IMediaSample**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetCallback(GrabCallback*,long) = 0;
+};
+static const GUID grabID={0xc1f400a0,0x3f08,0x11d3,{0x9f,0x0b,0,0x60,8,3,0x9e,0x37}};
+static const GUID nullID={0xc1f400a4,0x3f08,0x11d3,{0x9f,0x0b,0,0x60,8,3,0x9e,0x37}};
+
+static void clearType(AM_MEDIA_TYPE& m) {
+    CoTaskMemFree(m.pbFormat);
+    if(m.pUnk) m.pUnk->Release();
+}
+static BITMAPINFOHEADER* bitmap(AM_MEDIA_TYPE& m, REFERENCE_TIME** interval=nullptr) {
+    if(!m.pbFormat) return nullptr;
+    if(m.formattype==FORMAT_VideoInfo && m.cbFormat>=sizeof(VIDEOINFOHEADER)){
+        auto v=reinterpret_cast<VIDEOINFOHEADER*>(m.pbFormat);
+        if(interval) *interval=&v->AvgTimePerFrame;
+        return &v->bmiHeader;
+    }
+    if(m.formattype==FORMAT_VideoInfo2 && m.cbFormat>=sizeof(VIDEOINFOHEADER2)){
+        auto v=reinterpret_cast<VIDEOINFOHEADER2*>(m.pbFormat);
+        if(interval) *interval=&v->AvgTimePerFrame;
+        return &v->bmiHeader;
+    }
+    return nullptr;
+}
+class Latest final : public GrabCallback {
+    std::atomic<ULONG> refs{1};
+    std::mutex lock;
+    std::vector<BYTE> pixels;
+public:
+    HANDLE ready=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    explicit Latest(size_t bytes):pixels(bytes){}
+    ~Latest(){if(ready) CloseHandle(ready);}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid,void** out) override {
+        if(!out) return E_POINTER;
+        *out=nullptr;
+        if(riid!=IID_IUnknown && riid!=__uuidof(GrabCallback)) return E_NOINTERFACE;
+        *out=static_cast<GrabCallback*>(this); AddRef(); return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {return ++refs;}
+    ULONG STDMETHODCALLTYPE Release() override {ULONG n=--refs; if(!n) delete this; return n;}
+    HRESULT STDMETHODCALLTYPE SampleCB(double,IMediaSample*) override {return E_NOTIMPL;}
+    HRESULT STDMETHODCALLTYPE BufferCB(double,BYTE* data,long length) override {
+        if(!data || length<0 || size_t(length)!=pixels.size()) return S_OK;
+        std::lock_guard<std::mutex> guard(lock);
+        std::memcpy(pixels.data(),data,pixels.size());
+        SetEvent(ready);
+        return S_OK;
+    }
+    int read(BYTE* dest,int length,int stride,bool bottomUp){
+        if(!dest || length<=0 || size_t(length)!=pixels.size()) return -1;
+        if(WaitForSingleObject(ready,120)!=WAIT_OBJECT_0) return 0;
+        std::lock_guard<std::mutex> guard(lock);
+        ResetEvent(ready);
+        if(!bottomUp) std::memcpy(dest,pixels.data(),length);
+        else for(int i=0;i<length;i+=stride)
+            std::memcpy(dest+i,pixels.data()+length-stride-i,stride);
+        return 1;
+    }
+};
+
+#define CHECK(expr) do {HRESULT hr_=(expr); if(FAILED(hr_)) return hr_;} while(0)
+static HRESULT bindVideo(const wchar_t* name,int occurrence,IBaseFilter** result) {
+    ComPtr<ICreateDevEnum> devices;
+    ComPtr<IEnumMoniker> list;
+    CHECK(CoCreateInstance(CLSID_SystemDeviceEnum,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&devices)));
+    if(devices->CreateClassEnumerator(CLSID_VideoInputDeviceCategory,&list,0)!=S_OK) return VFW_E_NOT_FOUND;
+    ComPtr<IMoniker> item;
+    while(list->Next(1,item.ReleaseAndGetAddressOf(),nullptr)==S_OK){
+        ComPtr<IPropertyBag> bag;
+        if(FAILED(item->BindToStorage(nullptr,nullptr,IID_PPV_ARGS(&bag)))) continue;
+        VARIANT v; VariantInit(&v);
+        bool match=SUCCEEDED(bag->Read(L"FriendlyName",&v,nullptr)) && v.vt==VT_BSTR &&
+                   v.bstrVal && _wcsicmp(name,v.bstrVal)==0;
+        VariantClear(&v);
+        if(match && occurrence--==0)
+            return item->BindToObject(nullptr,nullptr,IID_IBaseFilter,reinterpret_cast<void**>(result));
+    }
+    return VFW_E_NOT_FOUND;
+}
+static HRESULT setProfile(IAMStreamConfig* config,int width,int height,int fps,int fourcc) {
+    int n=0,bytes=0;
+    CHECK(config->GetNumberOfCapabilities(&n,&bytes));
+    if(bytes<int(sizeof(VIDEO_STREAM_CONFIG_CAPS)) || bytes>65536) return E_FAIL;
+    std::vector<BYTE> caps(bytes);
+    const LONGLONG desired=llround(10000000.0/fps);
+    for(int i=0;i<n;i++){
+        AM_MEDIA_TYPE* mt=nullptr;
+        if(config->GetStreamCaps(i,&mt,caps.data())!=S_OK || !mt) continue;
+        auto range=reinterpret_cast<VIDEO_STREAM_CONFIG_CAPS*>(caps.data());
+        REFERENCE_TIME* interval=nullptr;
+        auto info=bitmap(*mt,&interval);
+        bool accepted=false;
+        if(info && info->biWidth==width && abs(info->biHeight)==height &&
+           (!fourcc || mt->subtype.Data1==DWORD(fourcc))){
+            LONGLONG actual=desired;
+            if(range->MinFrameInterval>0 && actual<range->MinFrameInterval) actual=range->MinFrameInterval;
+            if(range->MaxFrameInterval>0 && actual>range->MaxFrameInterval) actual=range->MaxFrameInterval;
+            if(llabs(actual-desired)<=desired/100){
+                *interval=actual;
+                accepted=SUCCEEDED(config->SetFormat(mt));
+            }
+        }
+        clearType(*mt); CoTaskMemFree(mt);
+        if(accepted) return S_OK;
+    }
+    return VFW_E_TYPE_NOT_ACCEPTED;
+}
+struct Source {
+    ComPtr<Latest> latest;
+    ComPtr<IGraphBuilder> graph;
+    ComPtr<ICaptureGraphBuilder2> builder;
+    ComPtr<IBaseFilter> input,grab,sink;
+    ComPtr<Grabber> filter;
+    ComPtr<IMediaControl> control;
+    int stride=0;
+    bool bottomUp=false;
+    ~Source(){
+        if(control) control->Stop();
+        if(filter) filter->SetCallback(nullptr,1);
+    }
+    HRESULT open(const wchar_t* name,int ordinal,int w,int h,int fps,int fourcc){
+        if(!name || (w!=1920 && w!=1280) || (h!=1080 && h!=720) || fps<1) return E_INVALIDARG;
+        CHECK(bindVideo(name,ordinal,&input));
+        CHECK(CoCreateInstance(CLSID_FilterGraph,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&graph)));
+        CHECK(CoCreateInstance(CLSID_CaptureGraphBuilder2,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&builder)));
+        CHECK(builder->SetFiltergraph(graph.Get()));
+        CHECK(graph->AddFilter(input.Get(),L"USB video"));
+        ComPtr<IAMStreamConfig> config;
+        CHECK(builder->FindInterface(&PIN_CATEGORY_CAPTURE,&MEDIATYPE_Video,input.Get(),
+                                     IID_IAMStreamConfig,reinterpret_cast<void**>(config.GetAddressOf())));
+        CHECK(setProfile(config.Get(),w,h,fps,fourcc));
+        config.Reset();
+        CHECK(CoCreateInstance(grabID,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&grab)));
+        CHECK(grab.As(&filter));
+        CHECK(graph->AddFilter(grab.Get(),L"Frame callback"));
+        AM_MEDIA_TYPE rgb={};
+        rgb.majortype=MEDIATYPE_Video; rgb.subtype=MEDIASUBTYPE_RGB24; rgb.formattype=FORMAT_VideoInfo;
+        CHECK(filter->SetMediaType(&rgb));
+        CHECK(CoCreateInstance(nullID,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&sink)));
+        CHECK(graph->AddFilter(sink.Get(),L"Null renderer"));
+        CHECK(builder->RenderStream(&PIN_CATEGORY_CAPTURE,&MEDIATYPE_Video,input.Get(),grab.Get(),sink.Get()));
+        AM_MEDIA_TYPE output={};
+        CHECK(filter->GetConnectedMediaType(&output));
+        auto bi=bitmap(output);
+        bool valid=bi && bi->biWidth==w && abs(bi->biHeight)==h && bi->biBitCount==24;
+        bottomUp=valid && bi->biHeight>0;
+        clearType(output);
+        if(!valid) return VFW_E_INVALIDMEDIATYPE;
+        stride=w*3;
+        latest.Attach(new Latest(stride*h));
+        if(!latest->ready) return E_FAIL;
+        CHECK(filter->SetCallback(latest.Get(),1));
+        CHECK(graph.As(&control));
+        return control->Run();
+    }
+};
+extern "C" __declspec(dllexport) long video_open(const wchar_t* name,int ordinal,int w,int h,int fps,int format,Source** out){
+    CHECK(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
+    Source* s=nullptr;
+    HRESULT result=E_FAIL;
+    try{ s=new Source(); result=s->open(name,ordinal,w,h,fps,format); }catch(...){result=E_FAIL;}
+    if(FAILED(result)){delete s; CoUninitialize(); return result;}
+    *out=s;
+    return S_OK;
+}
+extern "C" __declspec(dllexport) int video_read(Source* s,BYTE* buffer,int bytes){
+    return s->latest->read(buffer,bytes,s->stride,s->bottomUp);
+}
+extern "C" __declspec(dllexport) void video_close(Source* s){
+    delete s;
+    CoUninitialize();
+}
