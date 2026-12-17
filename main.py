@@ -18,7 +18,9 @@ except Exception:
     cp_gaussian_filter = None
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QImage, QPixmap, QIcon, QPainter, QLinearGradient, QColor, QPen, QBrush, QFont, QPolygon
-from PySide6.QtCore import QPoint, QLocale, QSize, QTimer
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QUrl, QPoint, QLocale, QSize, QTimer
 from PySide6.QtWidgets import QSizePolicy, QButtonGroup, QTabWidget
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
@@ -34,6 +36,46 @@ PRESETS_FILE = APP_DIR / "presets.json"
 SETTINGS_FILE = APP_DIR / "settings.json"
 LS_PROFILE_FILE = APP_DIR / "lossless_scaling_profile.json"
 TELEGRAM = "https://t.me/Sokratsq"
+
+RELEASES_URL = "https://github.com/TechNoLimitDEV/GtaUmerla/releases"
+RELEASES_API = "https://api.github.com/repos/TechNoLimitDEV/GtaUmerla/releases?per_page=30"
+BUILD_REVISION = 2
+
+
+def available_update(releases, current=APP_VERSION, revision=BUILD_REVISION):
+    """Accept published Windows builds, including GitHub prereleases on the beta channel."""
+    from packaging.version import Version, InvalidVersion
+    installed = Version(current.split()[0])
+    best = (installed, revision)
+    result = None
+    if not isinstance(releases, list):
+        raise ValueError("Invalid release list")
+    for release in releases:
+        if not isinstance(release, dict) or release.get("draft", True):
+            continue
+        tag = release.get("tag_name")
+        if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?", tag):
+            continue
+        try:
+            version = Version(tag[1:])
+        except InvalidVersion:
+            continue
+        if "BETA" not in current and (release.get("prerelease") or version.is_prerelease):
+            continue
+        assets = release.get("assets")
+        if not isinstance(assets, list) or not any(
+            isinstance(a,dict) and a.get("name") == "GtaUmerla.exe" and a.get("state") == "uploaded"
+            and a.get("browser_download_url") == f"{RELEASES_URL}/download/{tag}/GtaUmerla.exe"
+            for a in assets
+        ):
+            continue
+        marker = re.search(r"<!-- gtau-build:([0-9]{1,9}) -->", str(release.get("body","")))
+        build = int(marker[1]) if marker else 1
+        if (version, build) > best:
+            best = version, build
+            result = tag, build
+    return result
+
 
 PROFILES = {
  "Vice City": {"lut":"Vice City","contrast":108,"saturation":125,"exposure":0,"bloom":45,"glow":50,"shadow":25,"sharpen":45,"fog":0,"grain":8,"vignette":10},
@@ -1145,6 +1187,84 @@ class MainWindow(QMainWindow):
         label(ls,local("Frame generation runs in Lossless Scaling.","Генерацию кадров выполняет Lossless Scaling."),wrap=True)
         action(profiles,local("Report a bug","Сообщить об ошибке"),lambda:__import__("webbrowser").open(TELEGRAM))
 
+        self.setup_updates(root,profiles)
+
+    def setup_updates(self, root, profiles):
+        self.update_bar = self.panel()
+        bar = QHBoxLayout(self.update_bar)
+        self.update_label = QLabel()
+        bar.addWidget(self.update_label,1)
+        for title,callback in [(local("Open release","Открыть релиз"),self.open_update),
+                               (local("Later","Позже"),self.update_bar.hide),
+                               (local("Skip this build","Пропустить сборку"),self.skip_update)]:
+            button = QPushButton(title)
+            button.clicked.connect(callback)
+            bar.addWidget(button)
+        root.insertWidget(1,self.update_bar)
+        self.update_bar.hide()
+        self.check_button = QPushButton(local("Check for updates","Проверить обновления"))
+        self.check_button.clicked.connect(lambda: self.check_updates(manual=True))
+        profiles.addWidget(self.check_button)
+        self.update_status = QLabel()
+        self.update_status.setWordWrap(True)
+        self.update_status.setObjectName("muted")
+        profiles.addWidget(self.update_status)
+        self.network = QNetworkAccessManager(self)
+        self.update_timer = QTimer(self)
+        self.update_timer.setInterval(15 * 60 * 1000)
+        self.update_timer.timeout.connect(self.check_updates)
+
+    def start_updates(self):
+        self.update_timer.start()
+        QTimer.singleShot(3000,self.check_updates)
+
+    def check_updates(self, manual=False):
+        if not self.check_button.isEnabled():
+            return
+        self.check_button.setEnabled(False)
+        if manual:
+            self.update_status.setText(local("Checking…","Идёт проверка…"))
+        request = QNetworkRequest(QUrl(RELEASES_API))
+        request.setRawHeader(b"User-Agent",b"GtaUmerla-UpdateCheck")
+        request.setTransferTimeout(12000)
+        reply = self.network.get(request)
+        reply.finished.connect(lambda: self.finish_update_check(reply,manual))
+
+    def finish_update_check(self, reply, manual):
+        self.check_button.setEnabled(True)
+        reply.deleteLater()
+        try:
+            if reply.error() != QNetworkReply.NoError:
+                raise ValueError("Network unavailable")
+            update = available_update(json.loads(bytes(reply.readAll())))
+        except (ValueError, ImportError):
+            self.update_status.setText(local("Could not check GitHub. Try again later.",
+                                             "Не удалось проверить GitHub. Попробуйте позже."))
+            return
+        if not update:
+            self.update_bar.hide()
+            self.update_status.setText(local("No newer builds available.","Установлена актуальная сборка."))
+            return
+        self.update_tag, revision = update
+        self.update_key = f"{self.update_tag}#{revision}"
+        message = local("Update available","Доступно обновление") + " · " + self.update_key
+        self.update_status.setText(message)
+        self.update_label.setText(message)
+        if manual or read_json(SETTINGS_FILE,{}).get("skipped_update") != self.update_key:
+            self.update_bar.show()
+
+    def skip_update(self):
+        settings = read_json(SETTINGS_FILE,{})
+        settings["skipped_update"] = self.update_key
+        try:
+            write_json(SETTINGS_FILE,settings)
+        except OSError:
+            self.update_status.setText(local("Cannot save preference.","Не удалось сохранить выбор."))
+        self.update_bar.hide()
+
+    def open_update(self):
+        QDesktopServices.openUrl(QUrl(f"{RELEASES_URL}/tag/{self.update_tag}"))
+
     def gpu_text(self):
         if not self.gpu:return local("CPU shaders available","Шейдеры доступны на CPU")
         return f"{self.gpu['name']} · {self.gpu['vram_mb']/1024:.1f} GB · {gpu_tier(self.gpu).upper()}"
@@ -1458,6 +1578,7 @@ def main():
     splash.show(); app.processEvents(); ensure_cuda_setup(); app.processEvents(); win=MainWindow()
     from PySide6.QtCore import QTimer
     QTimer.singleShot(800,splash.close); QTimer.singleShot(800,win.show)
+    win.start_updates()
     sys.exit(app.exec())
 if __name__=="__main__":
     if "--self-test" in sys.argv:
