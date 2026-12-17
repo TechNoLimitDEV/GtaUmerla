@@ -562,6 +562,39 @@ def summarize_hud_text(raw_text):
     return "ON-SCREEN TEXT / ТЕКСТ НА ЭКРАНЕ (OCR)\n"+"\n".join("• "+x for x in unique[:4])
 
 
+class InstalledOCR:
+    """Keep non-ASCII installation and temporary paths out of Tesseract's argv."""
+    class Output:
+        DICT="dict"
+
+    def __init__(self,path):
+        self.path=Path(path).resolve()
+
+    def run(self,args,payload=None,timeout=15):
+        env=os.environ.copy()
+        env["TESSDATA_PREFIX"]="./tessdata"
+        result=subprocess.run([self.path.name,*args],executable=str(self.path),cwd=str(self.path.parent),
+            env=env,input=payload,capture_output=True,timeout=timeout,
+            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        if result.returncode:
+            raise RuntimeError(f"OCR exit {result.returncode} "+result.stderr.decode("utf-8","replace")[-480:])
+        return result.stdout.decode("utf-8","replace")
+
+    def image_to_data(self,image,lang,config,timeout,output_type):
+        import csv
+        import io
+        ok,png=cv2.imencode(".png",image)
+        if not ok:
+            raise ValueError("OCR image encoding failed")
+        text=self.run(["stdin","stdout","--tessdata-dir","./tessdata","-l",lang,
+                       "--oem","3","--psm","11","-c","tessedit_create_tsv=1"],png.tobytes(),timeout)
+        result={key:[] for key in ("text","conf","block_num","par_num","line_num")}
+        for row in csv.DictReader(io.StringIO(text),delimiter="\t",quoting=csv.QUOTE_NONE):
+            for key in result:
+                result[key].append(row[key])
+        return result
+
+
 class SmartHUDWorker(QThread):
     text=Signal(str)
     status=Signal(str)
@@ -606,12 +639,12 @@ class SmartHUDWorker(QThread):
                     self._last_message=message
                 continue
             try:
-                pytesseract.pytesseract.tesseract_cmd=str(exe)
-                data_dir=Path(exe).parent/"tessdata"
-                config="--oem 3 --psm 11"
-                if data_dir.is_dir():
-                    config+=f' --tessdata-dir "{data_dir}"'
-                lines=scan_hud(pytesseract,frame,self.language,config,self.area)
+                if (Path(exe).parent/"tessdata").is_dir():
+                    ocr=InstalledOCR(exe)
+                else:
+                    pytesseract.pytesseract.tesseract_cmd=str(exe)
+                    ocr=pytesseract
+                lines=scan_hud(ocr,frame,self.language,"--oem 3 --psm 11",self.area)
                 if self._stop_event.is_set():
                     return
                 state="OCR  ·  "+self.language.upper()
@@ -1994,11 +2027,17 @@ def run_self_test():
             if not (tessdata/(language+".traineddata")).is_file():
                 raise RuntimeError("Missing bundled OCR language model: "+language)
         stage="Tesseract executable self-test"
-        result=subprocess.run([exe,"--list-langs"],capture_output=True,text=True,
-            encoding="utf-8",errors="replace",timeout=20,check=True)
-        available={line.strip() for line in result.stdout.splitlines()}
+        ocr=InstalledOCR(exe)
+        output=ocr.run(["--tessdata-dir","./tessdata","--list-langs"])
+        available={line.strip() for line in output.splitlines()}
         if not {"eng","rus"}.issubset(available):
-            raise RuntimeError("Bundled OCR language self-test failed. Output: "+result.stdout[-500:])
+            raise RuntimeError("Missing OCR language. "+output[-500:])
+        stage="Installed OCR pipeline"
+        sample=np.full((140,640),255,np.uint8)
+        cv2.putText(sample,"MIAMI TEST",(45,90),cv2.FONT_HERSHEY_SIMPLEX,2,0,4)
+        words=ocr.image_to_data(sample,"eng+rus","",15,"dict")["text"]
+        if not any(word.strip() for word in words):
+            raise RuntimeError("OCR returned no text")
         stage="Window shutdown"
         window.close()
         return 0
