@@ -904,7 +904,7 @@ class MainWindow(QMainWindow):
         side.addStretch()
         disclaimer=QLabel("PS5 capture preview · 1080p60 max input / предпросмотр захвата · вход до 1080p60")
         disclaimer.setObjectName("muted"); disclaimer.setWordWrap(True); side.addWidget(disclaimer)
-        body.addWidget(side)
+        body.addWidget(sidebar)
 
         # Scrollable dashboard / Прокручиваемая панель
         self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
