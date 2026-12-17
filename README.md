@@ -13,6 +13,43 @@
 
 </div>
 
+## Miami Studio 0.7.0 BETA
+
+![Orbit, Sunset и Boreal](assets/themes.jpg)
+
+Выберите оформление справа вверху. «В студию» открывает панель обработки. Кнопка Miami возвращает к источникам после отключения. «Открыть видео» воспроизводит локальный видеофайл без звука.
+
+**Карта захвата.** Закройте программы, которые используют карту. Нажмите «Обновить». Поиск использует DirectShow и Media Foundation, включая независимый опрос устройств через системный перечислитель DirectShow. При необходимости выберите «По имени» и введите точное имя устройства из OBS или Streamlabs. «Режимы карты» запрашивает у драйвера разрешения, пиксельные форматы и интервалы кадров. Частоты из диапазона драйвера могут потребовать ручной проверки. Доступность устройства и поддержка декодирования зависят от драйвера. Специализированные SDK карт не включены.
+
+В автоматическом режиме DirectShow пробует 1080p60/30 и 720p60/30. В ручном режиме можно выбрать вход до 3840×2160 при доступном RGB24-преобразовании. Кадры для обработки уменьшаются до 1920×1080. Частоты выше 60 FPS не предлагаются.
+
+ Чтобы проверить изменения из исходников, установите Python 3.11 x64 и выполните в папке проекта:
+
+```powershell
+py -3.11 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python main.py
+```
+
+**Демо** открывает тестовый кадр без PS5 и камеры. На вкладке **Качество** выберите Sunset, Neon Rain или Noir, измените силу эффекта и сдвиньте границу **Сравнить A/B**. Кадр пересчитывается при изменении настроек. Частота кадров для статической сцены не выводится. «Оригинал» отключает обработку.
+
+### Рендеринг
+
+- На Windows при запуске студия запрашивает композицию окон Qt Widgets через Direct3D 12. Виджеты рисует Qt. Для диагностики задайте `$env:GTAUMERLA_RASTER="1"` в PowerShell перед запуском.
+- При обработке видео **Авто** отдаёт приоритет аппаратному WebGPU через D3D12, затем другим аппаратным адаптерам WebGPU. **WebGPU · Direct3D 12** ограничивает выбор этим API. **Обычный** использует прежний путь CUDA/CPU. Под регулятором показан реальный путь обработки видео. Наведите курсор, чтобы увидеть адаптер или причину перехода на резервный режим. После ошибки для повторной попытки смените рендерер и вернитесь к исходному.
+- Базовая коррекция и 18 дополнительных эффектов выполняются одним вычислительным проходом WGSL. Эффекты включают ночное видение, псевдотепловую палитру, контурную стилизацию, CRT и разделение цветовых каналов. Сила и название входят в пользовательские пресеты. При переходе на CUDA/CPU остаётся базовая коррекция. Цвет и свечение могут отличаться.
+- Порядок обработки — захват BGR, нейрофильтр при необходимости, коррекция, чтение результата в память, опциональный NIS на D3D11 или CPU, сравнение A/B, вывод Qt. Обмен данными с GPU может добавить задержку. Для замеров сравнивайте P95 на одном и том же входе. Это обработка SDR-видео, включая захват геймплея GTA VI с консоли.
+
+### Lossless Scaling
+
+1. В разделе **LS** укажите установленный Lossless Scaling и нажмите «Запустить LS». Выберите желаемые LSFG и масштабирование. Профиль восстанавливается после сохранения и следующего запуска студии.
+2. Настройте те же параметры в самом LS. Если нужна только генерация кадров, оставьте масштабирование выключенным. При выборе LS1, FSR или NIS в разделе LS студия приостанавливает собственный NIS на время работы чистого окна.
+3. Выберите «С обработкой» или «Оригинал», нажмите **F10** и примените горячую клавишу LS к окну **GtaUmerla - Clean Output**. В нём нет панелей студии, перевода и телеметрии. Окно перемещается мышью. **Esc** или **F10** в этом окне закрывает его и возвращает настройки масштаба. В режиме A/B линия сравнения остаётся частью видео.
+
+Студия не меняет файлы настроек LS и не включает LSFG самостоятельно. Показания FPS относятся к приложению до генерации кадров. Видеопоток не изменяет игру на PS5.
+
+Для проверки из исходников запустите `.venv\Scripts\python -m unittest discover -s tests -v`. Установите `$env:TEST_WEBGPU="1"` для проверки WGSL на доступном адаптере, в том числе программном.
+
 ## Установка на D: или другой диск
 
 При ошибке Setup 1 скачайте **GtaUmerla-Portable.zip**, распакуйте целиком в пустую папку и запустите GtaUmerla.exe внутри неё. Сохраните portable.txt. В папке Data лежат настройки, модели и временные файлы студии. Новый лаунчер использует тот же ZIP без запуска Setup.
@@ -21,13 +58,13 @@
 
 1. Подключите PS5 к HDMI-входу карты захвата, а карту к компьютеру с Windows 11 x64. Для минимальной задержки выведите изображение на телевизор через HDMI passthrough.
 2. Скачайте **GtaUmerla-Launcher.exe** из [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases). Нажмите «Выбрать папку». Для непустого каталога лаунчер предложит вложенную папку GtaUmerla. Проверьте путь, нажмите «Установить», затем «Запустить». Лаунчер запомнит ваш выбор.
-3. Нажмите **Обновить**, выберите USB-карту **по названию** (например, USB Video или HDMI Capture), оставьте **1080p 60 → 30** и **Авто** и нажмите **Подключить**. Дождитесь LIVE. Сначала проверьте «Оригинал». Чтобы включить эффекты, нажмите «С обработкой» и выберите Clean HDR Lite или Performance. Сравните результат с оригиналом в режиме A/B.
+3. Нажмите **Обновить**, выберите USB-карту **по названию** (например, USB Video или HDMI Capture), оставьте **Авто · 1080/720** и **Авто** и нажмите **Подключить**. Дождитесь LIVE. Сначала проверьте «Оригинал». Чтобы включить эффекты, нажмите «С обработкой» и выберите Clean HDR Lite или Performance. Сравните результат с оригиналом в режиме A/B.
 
 ### Если на ноутбуке чёрный экран
 
 1. Проверьте подключение **PS5 → HDMI IN карты → USB 3.0 ноутбука**. В списке выберите карту, а не встроенную веб-камеру. После переподключения нажмите «Обновить».
 2. Закройте OBS, «Камеру» и другие программы захвата. В параметрах конфиденциальности Windows проверьте разрешение для классических приложений на доступ к камере.
-3. По умолчанию приложение запрашивает **1920×1080 при 60 FPS**, затем 30 FPS. Режим 640×480 отклоняется. Если карта работает в OBS, закройте OBS перед подключением. Проверьте «1080p30» с FFmpeg, MJPEG или YUY2. Режимы 720p доступны вручную. Фактическое разрешение отображается в блоке «Видеовход».
+3. По умолчанию приложение запрашивает **1920×1080 при 60 FPS**, затем 30 FPS. Режим 640×480 отклоняется. Если карта работает в OBS, закройте OBS перед подключением. Проверьте «1080p30» с FFmpeg, MJPEG или YUY2. Режимы 720p доступны также вручную. Фактическое разрешение отображается в блоке «Видеовход».
 4. Если карта видна, но сигнала нет, проверьте источник вне приложения в «Камере» Windows, затем закройте её. Для игровой трансляции проверьте совместимость HDMI-сигнала и HDCP. Защищённые видеосервисы не предназначены для захвата.
 
 ## Если появляется Failed to extract PIL
@@ -64,7 +101,7 @@
 | **Цвет** | Настройте палитру, резкость, экспозицию, свечение и другие эффекты. Кнопка «Снимок» сохраняет текущий кадр в PNG. |
 | **HUD** | Выберите задания и субтитры, только нижнюю часть экрана или весь кадр. Символ ◆ отмечает вероятную цель задания. |
 | **GPU** | Включите оверлей клавишей **F8**. Розовая линия показывает бюджет обработки. График хранит до 120 замеров. |
-| **Профили** | Сохраните настройки, экспортируйте пресет, настройте запуск Lossless Scaling или проверьте обновления. |
+| **Профили** | Сохраните настройки, экспортируйте пресет, проверьте обновления. Управление Lossless Scaling находится во вкладке **LS**. |
 
 ### Перевод английской речи по субтитрам
 
@@ -75,7 +112,7 @@ Tesseract с английскими и русскими моделями вхо�
 ### Производительность
 
 - **F11** открывает полноэкранный режим. **Esc** или **F11** возвращают в студию. **F8** работает в обоих режимах.
-- Цель 30, 45 или 60 FPS задаёт бюджет **обработки**. Режим «Авто» использует частоту карты захвата. Отображаемый FPS относится к приложению. Вход ограничен 1080p60.
+- Цель 30, 45 или 60 FPS задаёт бюджет **обработки**. Режим «Авто» использует частоту карты захвата. Отображаемый FPS относится к приложению. Обработка ограничена 1080p60.
 - При перегрузке адаптивный режим снижает эффекты и с уровня L2 приостанавливает нейрофильтр. С запасом времени качество возвращается. Для слабых ПК начните с Performance и 0% нейрообработки.
 - CUDA 12 для поддерживаемых NVIDIA устанавливается по желанию. CPU доступен и на AMD/Intel. Нейрофильтр и перевод работают на CPU. Генерацией кадров LSFG занимается отдельное приложение Lossless Scaling.
 - Программа обрабатывает захваченное видео без изменения файлов игры и настроек PS5. Она не восстанавливает скрытую геометрию сцены. OCR и перевод могут ошибаться.
@@ -90,15 +127,19 @@ Tesseract с английскими и русскими моделями вхо�
 
 ## English
 
+This development version requests Qt window composition via D3D12 on Windows. Use Demo → Quality → Neon Rain → Compare A/B without a capture card. The WebGPU path runs a single WGSL pass with 18 optional looks, then reads pixels back for optional NIS, screenshots and the Qt preview. Auto prefers hardware D3D12. If WebGPU fails, the classic CUDA/CPU pipeline keeps the base correction and skips the extra look. Set `GTAUMERLA_RASTER=1` before starting to disable the requested Qt compositor.
+
+Use LS → F10 for a borderless output without studio controls. Configure and activate LSFG inside Lossless Scaling. Choosing external scaling pauses the studio upscaler until you close the output with Esc.
+
 Select **Quality → NVIDIA Image Scaling** for D3D11 spatial upscaling with adjustable sharpness. Performance, Balanced and Quality scale each dimension by 1.25×, 1.5× and 2×. The output label identifies CPU fallback. Original bypasses scaling. HDMI capture does not provide game motion vectors or depth for DLSS.
 
-**Miami Studio 0.6.2 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla-Launcher.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Run the installer, choose a folder and launch from Start. Keep the installed executable alongside its _internal directory. Auto starts with a native DirectShow capture graph and falls back to FFmpeg and OpenCV. Manual DirectShow formats include MJPEG, YUY2 and NV12. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. The default requests 1080p60 with a 1080p30 fallback. Close OBS first. Start in Original and select Enhanced for effects. Use HDMI passthrough to a TV for the lowest input latency.
+**Miami Studio 0.7.0 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla-Launcher.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Run the installer, choose a folder and launch from Start. Keep the installed executable alongside its _internal directory. Auto starts with a native DirectShow capture graph and falls back to FFmpeg and OpenCV. Manual DirectShow formats include MJPEG, YUY2 and NV12. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. The default requests 1080p60 with a 1080p30 fallback. Close OBS first. Start in Original and select Enhanced for effects. Use HDMI passthrough to a TV for the lowest input latency.
 
 - **Quality / Color** offers seven presets and a CPU neural filter for detail and noise. Set strength to zero to bypass it. The network is trained on procedural edges and noise. Its weights and [training script](tools/train_detail.py) are included in this repository.
 - **HUD** uses bundled English and Russian OCR. For offline English-to-Russian subtitles choose English and download the optional Argos model once (196 MB, SHA-256 checked). Frames and recognized text stay on your PC. Text recognition and translations may be inaccurate.
 - **GPU** shows processing time for up to 120 frames. **F8** toggles telemetry. **F11** toggles fullscreen and **Esc** exits it. Adaptive quality can suspend the neural filter under sustained load. FPS describes app throughput, independent of console or LSFG frame rates.
-- **Profiles** manages presets, optional Lossless Scaling helpers and release checks. GitHub checks run at startup and every 15 minutes. Updates require manual installation.
-- Capture is capped at 1080p60. Disconnect capture before using GPU → Rescan GPU → Set up CUDA. Detection tolerates missing sensors and falls back from NVML to the CUDA driver and NVIDIA SMI. Optional CUDA setup downloads several GB of components and tests GPU computation. CPU processing works without CUDA. The app does not modify the game or console. Lossless Scaling handles frame generation.
+- **Profiles** manages presets and release checks. **LS** manages the external output. GitHub checks run at startup and every 15 minutes. Updates require manual installation.
+- Processing is capped at 1080p60. Disconnect capture before using GPU → Rescan GPU → Set up CUDA. Detection tolerates missing sensors and falls back from NVML to the CUDA driver and NVIDIA SMI. Optional CUDA setup downloads several GB of components and tests GPU computation. CPU processing works without CUDA. The app does not modify the game or console. Lossless Scaling handles frame generation.
 
 [Report an issue](https://github.com/TechNoLimitDEV/GtaUmerla/issues) with your Windows version, capture card, GPU, driver and reproduction steps. Omit personal information.
 

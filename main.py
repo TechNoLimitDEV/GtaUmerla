@@ -5,6 +5,10 @@ from collections import deque
 
 import cv2
 import usb_capture
+import directshow
+from launch_view import Home,select_mode
+from PySide6.QtWidgets import QStackedWidget
+from miami_gpu import Renderer, LOOKS, configure_compositor
 import gpu_probe
 from scaling import VideoScaler, RATIOS
 from studio_engine import MODEL, ModelDownload, RussianTranslator, scan_hud, restore, detail_table
@@ -30,7 +34,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QMainWindow, QWidget, QLab
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
-APP_VERSION = "0.6.2 BETA"
+APP_VERSION = "0.7.0 BETA"
 PORTABLE = getattr(sys,"frozen",False) and Path(sys.executable).with_name("portable.txt").is_file()
 if PORTABLE:
     APP_DIR=Path(sys.executable).parent/"Data"
@@ -475,7 +479,8 @@ def effects_cupy(frame, opts):
         x[:,:,0] += (1-lum)*.07*amount
         x[:,:,2] += lum*.05*amount
     x = (x-.5)*(float(opts.get("contrast",100))/100.0)+.5
-    x *= float(opts.get("saturation",100))/100.0
+    y = (.114*x[:,:,0]+.587*x[:,:,1]+.299*x[:,:,2])[:,:,None]
+    x = y + (x-y)*(float(opts.get("saturation",100))/100.0)
     x *= 2.0**(float(opts.get("exposure",0))/100.0)
     bloom=float(opts.get("bloom",0))/100.0
     glow=float(opts.get("glow",0))/100.0
@@ -707,7 +712,8 @@ def effects(frame, opts, rng, engine=None):
         f[:,:,0] += (1-lum)*.07*amount
         f[:,:,2] += lum*.05*amount
     f = (f-.5)*(opts.get("contrast",100)/100.0)+.5
-    f *= opts.get("saturation",100)/100.0
+    y = cv2.cvtColor(f,cv2.COLOR_BGR2GRAY)[:,:,None]
+    f = y + (f-y)*(opts.get("saturation",100)/100.0)
     f *= 2.0**(opts.get("exposure",0)/100.0)
     out = np.clip(f*255,0,255).astype(np.uint8)
     bloom = opts.get("bloom",0)/100.0
@@ -761,6 +767,10 @@ class CaptureWorker(QThread):
         self.proc=psutil.Process(os.getpid())
         self.engine=None
         self.scaler=VideoScaler()
+        self.renderer=Renderer()
+        self.scene=None
+        self.video_path=None
+        self.redraw=threading.Event()
         self.adaptive=AdaptiveQualityController()
     def configure(self,opts,mode,low_latency,auto_optimize=None):
         with self.lock:
@@ -769,8 +779,23 @@ class CaptureWorker(QThread):
             self.low_latency=low_latency
             if auto_optimize is not None:
                 self.auto_optimize=auto_optimize
+            self.redraw.set()
+
+    def scene_frames(self):
+        # Coalesce slider changes. An idle still must not consume a full GPU.
+        while not self.stop_event.is_set():
+            self.redraw.wait()
+            if self.stop_event.is_set():
+                return
+            if self.frame_pending.is_set():
+                self.stop_event.wait(.01)
+                continue
+            self.redraw.clear()
+            yield self.scene, 30, "DEMO", False
+
     def stop(self):
         self.stop_event.set()
+        self.redraw.set()
         self.wait()
     def run(self):
         try:
@@ -781,6 +806,7 @@ class CaptureWorker(QThread):
 
         finally:
             self.scaler.close()
+            self.renderer.close()
 
     def capture(self):
         n=0
@@ -795,9 +821,15 @@ class CaptureWorker(QThread):
             if message!=last_info:
                 self.status.emit(message,True)
                 last_info=message
-        stream=usb_capture.frames(self.index,self.input_mode,self.stop_event,report,codec=self.codec)
+        demo=self.scene is not None
+        if demo:
+            stream=self.scene_frames()
+        elif self.video_path:
+            stream=usb_capture.local_video(self.video_path,self.stop_event)
+        else:
+            stream=usb_capture.frames(self.index,self.input_mode,self.stop_event,report,codec=self.codec)
         for original,source_fps,backend,dark in stream:
-            if not dark:
+            if not dark and not demo:
                 report(f"{backend}  ·  {original.shape[1]} × {original.shape[0]}  ·  {source_fps:g} FPS")
             if not n and not frame_times:
                 t0=time.perf_counter()
@@ -809,20 +841,32 @@ class CaptureWorker(QThread):
                 opts=dict(self.opts)
                 mode=self.mode
                 low=self.low_latency
-                auto=self.auto_optimize
+                auto=self.auto_optimize and not demo
             if low:
                 opts["grain"]=0
                 opts["fog"]=0
             target_ms=1000.0/max(opts.get("target") or source_fps,1)
+            # Avoid processing frames that cannot enter the one-frame UI mailbox.
+            if self.frame_pending.is_set() and not demo:
+                continue
             effective=self.adaptive.apply(opts) if auto else opts
             start=time.perf_counter()
+            backend_name="Original"
             if mode=="Original":
                 effective["neural"]=0
                 processed=original
             else:
-                if self.engine is None:
-                    self.engine=NvidiaPerformanceEngine()
-                processed=self.engine.process(original,effective,self.rng)
+                restored=restore(original,effective.get("neural",0))
+                processed=self.renderer.process(restored,effective)
+                if processed is None:
+                    if self.engine is None:
+                        self.engine=NvidiaPerformanceEngine()
+                    processed=self.engine.process(restored,dict(effective,neural=0),self.rng)
+                    backend_name=self.engine.backend_name.split(" / ")[0]
+                    if self.engine.last_used_cuda:
+                        cuda_frames+=1
+                else:
+                    backend_name=self.renderer.gpu.backend_name
             scale=opts.get("scale",0) if mode!="Original" else 0
             processed=self.scaler.process(processed,scale,opts.get("sharpness",35))
             h,w=processed.shape[:2]
@@ -831,8 +875,6 @@ class CaptureWorker(QThread):
             self.adaptive.observe(elapsed,target_ms,auto)
             if elapsed>target_ms:
                 over+=1
-            if mode!="Original" and self.engine.last_used_cuda:
-                cuda_frames+=1
             hud=self.hud_worker
             if hud and time.perf_counter()-last_hud>=.65:
                 hud.submit_frame(original)
@@ -843,27 +885,26 @@ class CaptureWorker(QThread):
                 if scale:
                     original=cv2.resize(original,(w,h),interpolation=cv2.INTER_LINEAR)
                 display=processed.copy()
-                cut=display.shape[1]//2
+                cut=round(display.shape[1]*opts.get("split",50)/100)
                 display[:,:cut]=original[:,:cut]
                 cv2.line(display,(cut,0),(cut,h-1),(190,255,80),2)
             else:
                 display=processed
-            if not self.frame_pending.is_set():
-                display=np.ascontiguousarray(display)
-                q=QImage(display.data,w,h,int(display.strides[0]),QImage.Format_BGR888).copy()
-                self.frame_pending.set()
-                self.frame.emit(q)
-                n+=1
+            display=np.ascontiguousarray(display)
+            q=QImage(display.data,w,h,int(display.strides[0]),QImage.Format_BGR888).copy()
+            self.frame_pending.set()
+            self.frame.emit(q)
+            n+=1
             now=time.perf_counter()
-            if now-t0>=1:
+            if demo or now-t0>=1:
                 try:
-                    cpu=f"{self.proc.cpu_percent():.0f}%"
+                    cpu=f"{self.proc.cpu_percent()/max(1,psutil.cpu_count() or 1):.0f}%"
                     ram=f"{self.proc.memory_info().rss/1024**3:.2f} GB"
                 except Exception:
                     cpu=ram="N/A"
-                gpu=gpu_probe.telemetry()
+                gpu=[] if demo else gpu_probe.telemetry()
                 g=gpu[0] if gpu else {}
-                avg=float(np.mean(frame_times)) if frame_times else elapsed
+                avg=elapsed if demo else float(np.mean(frame_times))
                 p95=float(np.percentile(frame_times,95)) if frame_times else elapsed
                 cuda_state="ACTIVE / АКТИВНО" if cuda_frames else ("AVAILABLE / ДОСТУПНО" if self.engine and self.engine.cuda_available else "OFF / ВЫКЛ")
                 self.metrics.emit({
@@ -871,7 +912,7 @@ class CaptureWorker(QThread):
                     "samples":list(frame_times),
                     "budget":target_ms,
                     "neural":effective.get("neural",0),
-                    "fps":f"{n/(now-t0):.1f}",
+                    "fps":"—" if demo else f"{n/(now-t0):.1f}",
                     "frame_ms":f"{avg:.1f} ms",
                     "p95":f"{p95:.1f} ms",
                     "over":str(over),
@@ -880,7 +921,9 @@ class CaptureWorker(QThread):
                     "gpu":f"{g['gpu']}%" if g.get("gpu") is not None else "—",
                     "temp":f"{g['temp']} °C" if g.get("temp") is not None else "—",
                     "vram":f"{g.get('used_mb',0)/1024:.1f}/{g.get('vram_mb',0)/1024:.1f} GB" if g.get("vram_mb") else "—",
-                    "backend":"Original" if mode=="Original" else self.engine.backend_name,
+                    "backend":backend_name,
+                    "renderer_error":self.renderer.error if mode!="Original" else "",
+                    "adapter":self.renderer.gpu.gpu_name if mode!="Original" and self.renderer.gpu else "",
                     "cuda":cuda_state,
                     "quality":f"L{self.adaptive.level if auto else 0} · {'AUTO / АВТО' if auto else 'MANUAL / ВРУЧНУЮ'}"
                 })
@@ -896,41 +939,41 @@ def local(en, ru):
 
 
 STUDIO_STYLE = """
-QMainWindow,QDialog {background:#161426}
-QWidget#studio {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #111020,stop:.38 #100e24,stop:.7 #15112e,stop:1 #392034)}
-QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget, QStackedWidget {background:transparent}
-QLabel#edition {color:#ff9acd;font-size:12px;letter-spacing:2px;font-weight:700}
-QLabel#signal {color:#ffe6fd;background:#372645;border-radius:10px;padding:6px 11px}
-QPushButton[preset="true"] {text-align:left;padding:5px 7px;font-weight:600}
+QMainWindow,QDialog {background:#10101b}
+QWidget#studio {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #181629,stop:.45 #0c0d18,stop:1 #161324)}
+QWidget {color:#f4f2ff;font-family:"Segoe UI";font-size:13px}
+QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget, QStackedWidget, QLabel {background:transparent}
+QLabel#edition {color:#ff9ac2;font-size:11px;letter-spacing:1px;font-weight:700}
+QLabel#signal {color:#ddd7fa;background:#302942;border-radius:7px;padding:6px 9px;font-weight:700}
 QToolTip {background:#261938;color:white;border:1px solid #705998}
-QWidget {color:#eff3ff; font-family:"Segoe UI"; font-size:13px}
-QLabel {background:transparent}
-QFrame#panel {background:rgba(27,26,45,220); border:1px solid #39364d; border-radius:10px}
-QLabel#brand {font-size:19px; font-weight:800}
-QLabel#muted {color:#c2b6d8}
-QLabel#section {font-weight:700; font-size:14px}
-QLabel#metricValue {font-weight:700; font-size:18px; color:#9bf5df}
-QLabel#number {background:#352948; border-radius:5px; padding:3px; color:#b9fff0}
-QPushButton, QComboBox, QSpinBox, QLineEdit {background:#242338; border:1px solid #403e56; border-radius:7px; padding:5px 9px}
-QComboBox QAbstractItemView {background:#242338; selection-background-color:#3b5165}
-QPushButton {border:1px solid rgba(195,191,238,65);border-top-color:rgba(255,255,255,122);border-radius:11px;background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(235,232,255,56),stop:.48 rgba(177,169,237,29),stop:.52 rgba(143,130,206,25),stop:1 rgba(192,177,227,40))}
-QPushButton:hover, QComboBox:hover, QSpinBox:hover {background:rgba(174,151,230,75);border-color:#d6c9fe}
-QPushButton:checked, QTabBar::tab:selected {color:#ffe7d8; background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(255,171,121,77),stop:1 rgba(247,101,171,53));border:1px solid #ff9d95}
-QPushButton#primary {background:qlineargradient(x1:0,y1:0,x2:1,y2:.35,stop:0 #ffd2a6,stop:.45 #ffa68a,stop:1 #ff89ab);border:1px solid #ffd3bf;color:#251425;font-weight:700}
+QFrame#panel {background:#191a2b;border:1px solid #303249;border-radius:13px}
+QLabel#brand {font-size:20px;font-weight:800}
+QLabel#muted {color:#b6b6d1}
+QLabel#section {font-weight:700;font-size:15px;color:#ffdfeb}
+QLabel#metricValue {font-weight:700;font-size:17px;color:#72ecdc}
+QLabel#number {background:#303148;border-radius:5px;padding:3px;color:#9bfff0;font-weight:600}
+QPushButton, QComboBox, QSpinBox, QLineEdit {background:#25263d;border:1px solid #393a54;border-radius:8px;padding:7px 9px}
+QPushButton[preset="true"] {text-align:left;padding:6px;font-weight:600}
+QComboBox QAbstractItemView {background:#242338;selection-background-color:#635084}
+QPushButton:hover, QComboBox:hover, QSpinBox:hover {background:#373250;border-color:#9e8dcb}
+QPushButton:checked {color:#ffdfeb;background:#482944;border:1px solid #ff83b5}
+QPushButton#primary {background:qlineargradient(x1:0,y1:0,x2:1,y2:.2,stop:0 #ffc08e,stop:1 #ff7caa);border:1px solid #ffb9ab;color:#251425;font-weight:700}
 QPushButton#primary:hover {background:#ffd1bc}
 QPushButton:focus, QComboBox:focus, QSpinBox:focus {border:1px solid #b6a5ff}
 QPushButton:pressed, QPushButton#primary:pressed {background:#665678;color:white}
-QPushButton#primary:disabled, QPushButton:disabled {color:#928da6;background:rgba(115,110,146,30);border-color:#39364d}
+QPushButton#primary:disabled, QPushButton:disabled,QComboBox:disabled {color:#85849e;background:#1c1d30;border-color:#2c2d44}
 QTabWidget::pane, QScrollArea {border:0}
-QTabBar::tab {background:rgba(27,26,45,220); color:#b8c5dc; border-radius:7px; padding:8px 6px; margin:0 2px; border:1px solid transparent}
-QTabBar::tab:hover {color:white; border-color:#62779a}
+QTabBar::tab {color:#babbd4;padding:9px 6px;margin:0 1px;border-bottom:2px solid #303249;font-weight:600}
+QTabBar::tab:hover {color:white;background:#24243b}
+QTabBar::tab:selected {color:#ff96bf;border-bottom:2px solid #ff82ae}
 QCheckBox {spacing:8px}
-QSlider::groove:horizontal {height:4px; background:#504064; border-radius:2px}
-QSlider::sub-page:horizontal {background:#ff947e; border-radius:2px}
-QSlider::handle:horizontal {background:#fff4ed; width:14px; margin:-5px 0; border-radius:7px}
+QSlider::groove:horizontal {height:5px;background:#403d5b;border-radius:2px}
+QSlider::sub-page:horizontal {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #9c80ff,stop:1 #ff86b1);border-radius:2px}
+QSlider::handle:horizontal {background:#fff4ed;width:15px;margin:-5px 0;border-radius:7px}
 QSlider::handle:horizontal:focus {background:#ccaaff}
-QScrollBar:vertical {background:#170f28; width:8px}
-QScrollBar::handle:vertical {background:#805c9b; border-radius:4px; min-height:30px}
+QSlider::sub-page:horizontal:disabled,QSlider::handle:horizontal:disabled {background:#716b89}
+QScrollBar:vertical {background:transparent;width:8px}
+QScrollBar::handle:vertical {background:#55486e;border-radius:4px;min-height:30px}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0}
 """
 
@@ -939,7 +982,7 @@ class FrameGraph(QWidget):
     """Rolling per-frame processing cost and target budget."""
     def __init__(self,parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(74)
+        self.setMinimumHeight(67)
         self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
         self.values=[]
         self.target=16.67
@@ -958,7 +1001,10 @@ class FrameGraph(QWidget):
         p.drawRoundedRect(self.rect(),10,10)
         p.setPen(QColor("#bcb5d7"))
         if not self.values:
-            p.drawText(self.rect(),Qt.AlignCenter,local("Frame time  ·  — ms","Время кадра  ·  — мс"))
+            p.setPen(QPen(QColor("#493a63"),1,Qt.DashLine))
+            p.drawLine(10,h//2,w-10,h//2)
+            p.setPen(QColor("#bcb5d7"))
+            p.drawText(10,20,"—  ms")
             return
         ceiling=max(1.5*self.target,max(self.values),1)
         y=lambda n: int(h-7-(h-29)*n/ceiling)
@@ -1101,20 +1147,89 @@ class Monitor(QLabel):
         p.setRenderHint(QPainter.Antialiasing)
         w,h=self.width(),self.height()
         paint_coast(p,w,h)
-        p.setBrush(QColor(12,9,37,207))
-        p.setPen(QColor(215,157,255,130))
-        box=min(w-36,410)
-        x=(w-box)//2
-        y=int(h*.16)
-        p.drawRoundedRect(x,y,box,84,16,16)
-        p.setPen(QColor("#fff6ff"))
-        p.setFont(QFont("Segoe UI",15,QFont.Bold))
-        p.drawText(x,y+12,box,32,Qt.AlignCenter,self.text())
+        shade=QLinearGradient(0,0,w*.62,0)
+        shade.setColorAt(0,QColor(10,8,29,215))
+        shade.setColorAt(1,QColor(10,8,29,0))
+        p.fillRect(self.rect(),shade)
+        x=int(w*.07)
+        y=int(h*.28)
+        size=max(28,min(int(w*.084),int(h*.16),86))
+        title=QFont("Segoe UI",12,QFont.Black,True)
+        title.setPixelSize(size)
+        p.setFont(title)
+        p.setPen(QColor("#ea5d9b"))
+        p.drawText(x+2,y+size+3,"Miami")
+        p.setPen(QColor("#fff5ef"))
+        p.drawText(x,y+size,"Miami")
+        small=QFont("Segoe UI",10,QFont.Bold)
+        small.setPixelSize(max(11,size//4))
+        small.setLetterSpacing(QFont.AbsoluteSpacing,size*.13)
+        p.setFont(small)
+        p.setPen(QColor("#ffc7ac"))
+        p.drawText(x+4,y+int(size*1.46),"STUDIO")
+        p.setPen(QColor("#f6f1ff"))
+        p.setFont(QFont("Segoe UI",11,QFont.Bold))
+        p.drawText(x+3,h-53,self.text())
         p.setFont(QFont("Segoe UI",10))
-        p.setPen(QColor("#dbcff6"))
-        p.drawText(x,y+43,box,26,Qt.AlignCenter,local("Choose a capture device above and connect",
-                                                     "Выберите карту захвата и подключите HDMI"))
+        p.setPen(QColor("#dcd4f6"))
+        p.drawText(x+3,h-29,local("Connect a capture card or select Demo",
+                                   "Подключите карту захвата или выберите «Демо»"))
         p.end()
+
+
+class CleanOutput(QLabel):
+    """A stable window title and a bare video surface for external capture."""
+    closed=Signal()
+
+    def __init__(self):
+        super().__init__(None,Qt.Window|Qt.FramelessWindowHint)
+        self.setWindowTitle("GtaUmerla - Clean Output")
+        self.setAccessibleName(self.windowTitle())
+        self.setAlignment(Qt.AlignCenter)
+        self.setStyleSheet("background:black")
+        self.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Ignored)
+
+    def open_image(self,pix,screen):
+        if not self.isVisible():
+            bounds=screen.availableGeometry()
+            size=pix.size()/screen.devicePixelRatio()
+            limit=bounds.size()
+            if size.width()>limit.width() or size.height()>limit.height():
+                size.scale(limit,Qt.KeepAspectRatio)
+            if pix.size()==screen.size()*screen.devicePixelRatio():
+                bounds=screen.geometry()
+                size=bounds.size()
+            self.resize(size)
+            self.move(bounds.center()-self.rect().center())
+        self.show_image(pix)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def show_image(self,pix):
+        ratio=self.devicePixelRatioF()
+        size=self.size()*ratio
+        if pix.size()!=size:
+            pix=pix.scaled(size,Qt.KeepAspectRatio,Qt.FastTransformation)
+        pix.setDevicePixelRatio(ratio)
+        self.setPixmap(pix)
+
+    def mousePressEvent(self,event):
+        if event.button()==Qt.LeftButton:
+            self.windowHandle().startSystemMove()
+        else:
+            super().mousePressEvent(event)
+
+    def keyPressEvent(self,event):
+        if event.key() in (Qt.Key_Escape,Qt.Key_F10):
+            self.close()
+        else:
+            super().keyPressEvent(event)
+
+    def closeEvent(self,event):
+        self.hide()
+        self.closed.emit()
+        super().closeEvent(event)
 
 
 class Switch(QCheckBox):
@@ -1193,7 +1308,7 @@ class Fullscreen(QMainWindow):
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle(f"GtaUmerla {APP_VERSION} · Neon Visual Studio / Студия улучшения изображения")
+        super().__init__(); self.setWindowTitle(f"GtaUmerla {APP_VERSION} · Miami Studio")
         self.signal_timeout = QTimer(self)
         self.signal_timeout.setSingleShot(True)
         self.signal_timeout.timeout.connect(self.reset_monitor)
@@ -1209,6 +1324,7 @@ class MainWindow(QMainWindow):
         self.custom=read_json(PRESETS_FILE,{})
         self.rows={}
         self.fullscreen=None
+        self.clean=None
         self.last_metrics={}
         self.setWindowIcon(QIcon(make_hero_art(256,256)))
         self.build_ui(); self.apply_shader("Clean HDR Lite / Чистый HDR Lite")
@@ -1220,7 +1336,9 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(STUDIO_STYLE)
         host = QWidget()
         host.setObjectName("studio")
-        self.setCentralWidget(host)
+        self.pages=QStackedWidget()
+        self.setCentralWidget(self.pages)
+        self.pages.addWidget(host)
         root = QVBoxLayout(host)
         root.setContentsMargins(10, 8, 10, 10)
         root.setSpacing(9)
@@ -1246,8 +1364,9 @@ class MainWindow(QMainWindow):
         logo = QLabel()
         logo.setPixmap(make_hero_art(256,256).scaled(32,32,Qt.KeepAspectRatio,Qt.SmoothTransformation))
         header.addWidget(logo)
-        label(header, "GtaUmerla", "brand")
-        self.edition=label(header, APP_VERSION, "edition")
+        self.home_button=action(header,"◈  Miami",self.show_home)
+        self.home_button.setToolTip(local("Home","Главная"))
+        self.edition=label(header, "MIAMI   /   "+APP_VERSION, "edition")
         header.addStretch()
         self.device=QComboBox()
         self.device.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -1260,6 +1379,9 @@ class MainWindow(QMainWindow):
         self.connect_button = action(header, local("Connect","Подключить"), self.connect_capture, True)
         self.stop_button = action(header, local("Disconnect","Отключить"), self.disconnect_capture)
         self.stop_button.setEnabled(False)
+        self.demo_button=action(header,local("Demo","Демо"),self.toggle_demo)
+        self.demo_button.setCheckable(True)
+        self.demo_button.setToolTip(local("Test effects without HDMI","Проверить эффекты без HDMI"))
         self.snap=action(header,local("Screenshot","Снимок"),self.save_frame)
         self.snap.setEnabled(False)
         action(header,local("Settings","Настройки"),self.settings_dialog)
@@ -1279,9 +1401,15 @@ class MainWindow(QMainWindow):
         heading = QHBoxLayout()
 
         self.status = label(heading, "●  OFFLINE","signal")
+        self.clean_button=action(heading,"LS  F10",self.open_clean)
+        self.clean_button.setToolTip(local("Clean Lossless Scaling window","Чистое окно для Lossless Scaling"))
+        self.clean_button.setEnabled(False)
         self.input_mode=QComboBox()
         self.input_mode.setAccessibleName(local("Input format","Формат захвата"))
-        self.input_mode.addItem("1080p 60 → 30","auto")
+        self.input_mode.addItem(local("Auto · 1080/720","Авто · 1080/720"),"auto")
+        self.input_mode.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.input_mode.setMinimumWidth(125)
+        self.input_mode.view().setMinimumWidth(265)
         for fmt in ("1080p60","1080p30","720p60","720p30"):
             self.input_mode.addItem(fmt,fmt)
         heading.addWidget(self.input_mode)
@@ -1311,7 +1439,7 @@ class MainWindow(QMainWindow):
         self.preview = Monitor(self.standby)
         self.preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setStyleSheet("background:#05070b")
+        self.preview.setStyleSheet("background:#080916")
         pv.addWidget(self.preview,1)
         self.overlay=Telemetry(self.preview)
         self.hud_overlay = QLabel(self.preview)
@@ -1321,7 +1449,7 @@ class MainWindow(QMainWindow):
         self.hud_overlay.move(12,12)
         self.hud_overlay.hide()
         modes = QHBoxLayout()
-        pv.addLayout(heading)
+        pv.insertLayout(0,heading)
         pv.addLayout(modes)
         self.mode_group = QButtonGroup(self)
         for title, mode in [(local("Original","Оригинал"),"Original"),
@@ -1331,6 +1459,11 @@ class MainWindow(QMainWindow):
             self.mode_group.addButton(button)
             button.setCheckable(True)
             button.setChecked(mode == self.mode)
+
+        self.split=SliderRow("split",local("Split A/B","Граница A/B"),5,95,50)
+        self.split.changed.connect(self.push)
+        self.split.hide()
+        pv.addWidget(self.split)
 
         deck=QHBoxLayout()
         deck.setSpacing(8)
@@ -1384,7 +1517,38 @@ class MainWindow(QMainWindow):
         color = tab(local("Color","Цвет"))
         hud = tab("HUD")
         stats = tab("GPU")
+        ls_page = tab("LS")
         profiles = tab(local("Profiles","Профили"))
+        fx=card(effects,local("WebGPU  /  Film lab","WebGPU  /  Эффекты"))
+        self.renderer=QComboBox()
+        self.renderer.setAccessibleName(local("Renderer","Рендерер"))
+        self.renderer.addItem(local("Auto  ·  WebGPU first","Авто  ·  приоритет WebGPU"),"auto")
+        self.renderer.addItem("WebGPU  ·  Direct3D 12","d3d12")
+        self.renderer.addItem(local("Classic  ·  CUDA / CPU","Обычный  ·  CUDA / CPU"),"classic")
+        fx.addWidget(self.renderer)
+        self.look=QComboBox()
+        self.look.setAccessibleName(local("WebGPU effect","Эффект WebGPU"))
+        for name in LOOKS:
+            self.look.addItem(local("No extra effect","Без эффекта") if name=="Neutral" else name,name)
+        fx.addWidget(self.look)
+        self.quick_looks={}
+        quick=QHBoxLayout()
+        fx.addLayout(quick)
+        for name,colors in [("Sunset",("#ffd585","#ff5c91","#73297a")),
+                            ("Neon Rain",("#23ffe0","#5155c7","#ff41ad")),
+                            ("Noir",("#fff","#999","#171629"))]:
+            button=action(quick,name,lambda _,n=name:self.choose_look(n))
+            button.setIcon(QIcon(swatch(colors,16)))
+            button.setCheckable(True)
+            button.setProperty("preset",True)
+            self.quick_looks[name]=button
+        self.mix=SliderRow("mix",local("Intensity","Сила эффекта"),0,100,70)
+        self.mix.changed.connect(self.push)
+        self.mix.setEnabled(False)
+        fx.addWidget(self.mix)
+        self.render_state=label(fx,local("Original · effects off","Оригинал · эффекты выключены"),wrap=True)
+        self.look.currentIndexChanged.connect(self.change_look)
+        self.renderer.currentIndexChanged.connect(self.change_renderer)
         sr=card(effects,local("Super resolution","Масштабирование"))
         line=QHBoxLayout()
         sr.addLayout(line)
@@ -1406,7 +1570,7 @@ class MainWindow(QMainWindow):
         self.rows["neural"]=SliderRow("neural",local("Denoise + detail","Шум и детали"),0,100,55)
         self.rows["neural"].changed.connect(self.push)
         neural.addWidget(self.rows["neural"])
-        self.ai_state=label(neural,local("Original · effects off","Оригинал · эффекты выключены"))
+        self.ai_state=label(neural,local("Paused","На паузе"))
         self.ai_state.setToolTip(local("Auto quality can suspend the filter at L2","При нагрузке L2 автоматика отключает фильтр"))
         sh = card(effects,local("Shader presets","Пресеты шейдеров"))
         self.shader = QComboBox()
@@ -1549,7 +1713,7 @@ class MainWindow(QMainWindow):
         action(prof,local("Save preset","Сохранить пресет"),self.save_preset,True)
         action(prof,local("Import","Импорт"),self.import_preset)
         action(prof,local("Export","Экспорт"),self.export_preset)
-        ls = card(profiles,"Lossless Scaling")
+        ls = card(ls_page,"Lossless Scaling")
         self.ls_fg = QComboBox()
         self.ls_scale = QComboBox()
         for title,combo,items in [(local("Frame generation","Генерация кадров"),self.ls_fg,["LSFG 2×","LSFG 3×","LSFG 4×"]),
@@ -1557,21 +1721,119 @@ class MainWindow(QMainWindow):
             label(ls,title)
             combo.addItems(["Off / Выкл."]+items)
             ls.addWidget(combo)
+        saved=read_json(LS_PROFILE_FILE,{})
+        if isinstance(saved,dict):
+            for field,combo in (("frame_generation",self.ls_fg),("scaling",self.ls_scale)):
+                combo.setCurrentText(str(saved.get(field,"")))
+        self.ls_scale.currentIndexChanged.connect(self.update_handoff)
+        self.ls_fg.currentIndexChanged.connect(self.update_handoff)
+        self.ls_plan=label(ls,"","metricValue",True)
+        self.ls_window=action(ls,local("Clean output  ·  F10","Чистое окно  ·  F10"),self.open_clean,True)
+        self.ls_window.setEnabled(False)
+        self.ls_note=label(ls,"",wrap=True)
+        self.update_handoff()
         action(ls,local("Select LS executable","Выбрать файл LS"),self.pick_ls)
         action(ls,local("Launch LS","Запустить LS"),self.launch_ls)
         action(ls,local("Save LS profile","Сохранить профиль LS"),self.save_ls)
-        label(ls,local("Frame generation runs in Lossless Scaling.","Генерацию кадров выполняет Lossless Scaling."),wrap=True)
+        label(ls,local("Apply the settings in Lossless Scaling. Focus the clean window and use your LS shortcut. Esc closes the window.",
+                       "Выставьте параметры в Lossless Scaling. Выберите чистое окно и нажмите горячую клавишу LS. Esc закрывает окно."),wrap=True)
         action(profiles,local("Report a bug","Сообщить об ошибке"),lambda:__import__("webbrowser").open(TELEGRAM))
 
         self.setup_updates(root,profiles)
+        self.manual=None
+        self.mode_key=None
+        self.device.currentIndexChanged.connect(self.reset_card_mode)
+        self.input_mode.currentIndexChanged.connect(self.sync_codec)
+        action(ge,local("Device modes","Режимы карты"),self.card_modes)
         self.refresh_devices()
+        self.home=Home(self)
+        self.pages.addWidget(self.home)
+        self.home.theme.setCurrentText(read_json(SETTINGS_FILE,{}).get("theme","Orbit"))
+        self.home.theme.currentTextChanged.connect(self.save_theme)
+        self.show_home()
+
+    def save_theme(self,name):
+        data=read_json(SETTINGS_FILE,{})
+        data["theme"]=name
+        try:
+            write_json(SETTINGS_FILE,data)
+        except OSError:
+            pass
+
+    def show_home(self):
+        if not self.worker:
+            self.home.sync()
+            self.pages.setCurrentWidget(self.home)
+
+    def show_studio(self):
+        self.pages.setCurrentIndex(0)
+
+    def sync_codec(self):
+        custom=isinstance(self.input_mode.currentData(),tuple)
+        if custom:
+            self.codec.setCurrentIndex(self.codec.findData("native"))
+        self.codec.setEnabled(not self.worker and not custom)
+
+    def reset_card_mode(self):
+        source=self.device.currentData()
+        if source and self.mode_key and self.mode_key!=source.key:
+            self.input_mode.setCurrentIndex(0)
+            self.input_mode.removeItem(self.input_mode.count()-1)
+            self.mode_key=None
+
+    def card_modes(self):
+        source=self.device.currentData()
+        if self.worker or not source:
+            return
+        try:
+            mode=select_mode(self,source)
+        except (RuntimeError,OSError,AttributeError) as exc:
+            QMessageBox.information(self,"DirectShow",local(
+                "Close Streamlabs or OBS and retry, or use Auto. ",
+                "Закройте Streamlabs или OBS и повторите либо выберите «Авто». ")+str(exc))
+            return
+        if mode:
+            if self.mode_key:
+                self.input_mode.removeItem(self.input_mode.count()-1)
+            w,h,code,interval=mode
+            self.mode_key=source.key
+            self.input_mode.addItem(f"{w}×{h} · {10_000_000/interval:.2f} · {directshow.format_name(code)}",mode)
+            self.input_mode.setCurrentIndex(self.input_mode.count()-1)
+            self.input_mode.setToolTip(self.input_mode.currentText())
+
+    def manual_source(self):
+        name,ok=QInputDialog.getText(self,"DirectShow",local(
+            "Exact device name from Streamlabs or OBS","Точное имя устройства из Streamlabs или OBS"))
+        if ok and name.strip():
+            name=name.strip()
+            self.manual=usb_capture.Input(name,"manual:"+name,[(cv2.CAP_DSHOW,None)])
+            self.refresh_devices()
+            self.device.setCurrentIndex(self.device.findText(name))
+            self.home.sync()
+
+    def open_video(self):
+        path,_=QFileDialog.getOpenFileName(self,local("Video","Видео"),"","Video (*.mp4 *.mkv *.avi *.mov *.webm)")
+        if path and Path(path).is_file():
+            self.start_worker(None,video_path=path)
+
+    def video_finished(self):
+        if self.worker and self.sender()==self.worker and self.worker.video_path:
+            ok=self.last_image is not None
+            self.disconnect_capture()
+            self.source_info.setText(local("Playback finished","Видео завершено") if ok else
+                                     local("Cannot decode file","Не удалось открыть видео"))
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
         if hasattr(self,"tabs") and hasattr(self,"osd"):
-            self.edition.setVisible(self.width()>=1120)
+            if self.last_image is not None:
+                self.preview.setPixmap(QPixmap.fromImage(self.last_image).scaled(
+                    self.preview.size(),Qt.KeepAspectRatio,Qt.FastTransformation))
+            self.edition.setVisible(self.width()>=1200)
             self.graph_card.setVisible(self.width()>=1100)
-            self.tabs.setFixedWidth(max(332,min(398,self.width()// 3-10)))
+            self.tabs.setFixedWidth(max(340,min(398,self.width()// 3-10)))
+            compact=self.width()<1150
+            self.latency.setText(local("Fast","Быстро") if compact else local("Low latency","Малая задержка"))
             self.refresh_overlay()
 
     def setup_updates(self, root, profiles):
@@ -1718,9 +1980,32 @@ class MainWindow(QMainWindow):
         self.auto_optimize.setChecked(True)
         QMessageBox.information(self,"NVIDIA Auto Tune",f"Applied conservative settings / Применены безопасные настройки {tier.upper()} для {self.gpu.get('name','NVIDIA GPU')} ({v/1024:.1f} GB VRAM). CUDA is used only when compatible / CUDA используется только при наличии совместимой среды; otherwise CPU fallback / иначе включается CPU fallback. No FPS guarantee / FPS не гарантируется.")
         self.push()
+    def choose_look(self,name):
+        self.look.setCurrentIndex(0 if self.look.currentData()==name else self.look.findData(name))
+
+    def change_look(self):
+        name=self.look.currentData()
+        for key,button in self.quick_looks.items():
+            button.setChecked(key==name)
+        if name!="Neutral" and self.mode=="Original":
+            self.mode_group.buttons()[1].click()
+        self.change_renderer()
+
+    def change_renderer(self):
+        enabled=self.renderer.currentData()!="classic"
+        self.look.setEnabled(enabled)
+        self.mix.setEnabled(enabled and self.look.currentIndex()>0)
+        for button in self.quick_looks.values():
+            button.setEnabled(enabled)
+        self.render_state.setText(local("Original · effects off","Оригинал · эффекты выключены")
+            if self.mode=="Original" else local("Waiting for frames","Ожидание кадров"))
+        self.render_state.setToolTip("")
+        self.render_state.setStyleSheet("")
+        self.push()
+
     def change_scale(self):
         enabled=self.nis.isChecked()
-        self.sharpness.setEnabled(enabled)
+        self.sharpness.setEnabled(enabled and self.nis.isEnabled())
         if enabled and self.mode=="Original":
             self.mode_group.buttons()[1].click()
         self.output_info.setText(local("Waiting for frames","Ожидание кадров") if enabled else "1:1")
@@ -1756,6 +2041,7 @@ class MainWindow(QMainWindow):
         for control in (self.nis,self.auto_optimize,self.osd,self.latency):
             switch=Switch(control.text())
             switch.setChecked(control.isChecked())
+            switch.setEnabled(control.isEnabled())
             box.addWidget(switch)
             switches.append((switch,control))
         buttons=QHBoxLayout()
@@ -1775,13 +2061,17 @@ class MainWindow(QMainWindow):
                 if control.isChecked()!=switch.isChecked(): control.click()
             for field,source in zip(fields,inputs):
                 if field.isEnabled(): source.setCurrentIndex(field.currentIndex())
+            self.sync_codec()
             if start: self.connect_capture()
         dialog.deleteLater()
 
     def options(self):
         d={k:r.get() for k,r in self.rows.items()}; d["lut"]=self.lut.currentText()
         d["scale"]=self.scale_mode.currentIndex()+1 if self.nis.isChecked() else 0
-        d["sharpness"]=self.sharpness.get()
+        d.update(sharpness=self.sharpness.get(),look=self.look.currentData(),
+                 mix=self.mix.get(),renderer=self.renderer.currentData(),split=self.split.get())
+        if self.clean and self.clean.isVisible() and self.ls_scale.currentIndex()>0:
+            d["scale"]=0
         return d
     def push(self):
         if self.worker and self.worker.isRunning():
@@ -1862,7 +2152,7 @@ class MainWindow(QMainWindow):
             return
         if enabled:
             self.hud_overlay.clear()
-            if self.worker and self.worker.isRunning() and (self.hud_worker is None or not self.hud_worker.isRunning()):
+            if self.worker and self.worker.scene is None and self.worker.isRunning() and (self.hud_worker is None or not self.hud_worker.isRunning()):
                 self.hud_worker=SmartHUDWorker(self.tesseract_path,self.ocr_lang.currentData())
                 self.configure_hud(); self.hud_worker.text.connect(self.update_hud_text)
                 self.hud_worker.status.connect(self.update_hud_status)
@@ -1881,35 +2171,57 @@ class MainWindow(QMainWindow):
                 self.fullscreen.hud_overlay.hide()
     def set_mode(self,m):
         self.mode=m
-        self.ai_state.setText(local("Original · effects off","Оригинал · эффекты выключены") if m=="Original" else local("Effects enabled","Обработка включена"))
-        self.push()
+        self.split.setVisible(m=="A/B")
+        self.change_renderer()
+        self.ai_state.setText(local("Paused","На паузе") if m=="Original" else local("Effects enabled","Обработка включена"))
     def translate_enabled_at_start(self):
         return (APP_DIR/MODEL/"model/model.bin").is_file() and read_json(SETTINGS_FILE,{}).get("translate",False)
 
     def refresh_devices(self):
         previous=self.device.currentData()
+        self.device.blockSignals(True)
         self.device.clear()
         self.device.setPlaceholderText(local("No video inputs","Нет источников"))
         try:
             sources=usb_capture.discover()
         except Exception as exc:
             self.source_info.setText(local("Device scan failed","Ошибка поиска устройств")+" · "+str(exc)[:120])
-            self.connect_button.setEnabled(False)
-            return
+            sources=[]
+        if self.manual and not any(d.name==self.manual.name for d in sources):
+            sources.append(self.manual)
         for i,source in enumerate(sources):
             title=source.name
             if sum(d.name==title for d in sources)>1:
-                title+=" · "+("DS" if source.routes[0][0]==cv2.CAP_DSHOW else "MF")+" "+str(source.routes[0][1]+1)
+                title+=" · "+("DS" if source.routes[0][0]==cv2.CAP_DSHOW else "MF")+" "+str((source.routes[0][1] if source.routes[0][1] is not None else source.ordinal)+1)
             self.device.addItem(title,source)
             if previous and previous.key==source.key:
                 self.device.setCurrentIndex(i)
         if sources and self.device.currentIndex()<0:
             self.device.setCurrentIndex(0)
+        self.device.blockSignals(False)
+        self.reset_card_mode()
         self.connect_button.setEnabled(bool(sources))
+        if hasattr(self,"home"):
+            self.home.sync()
         self.source_info.setText(local("Select the USB capture card. Start with Auto.",
             "USB · 1920 × 1080 · 60 → 30 FPS") if sources else
             local("Connect a USB capture card and click Refresh.",
                   "Подключите карту к USB 3.0 и нажмите «Обновить»."))
+
+    def toggle_demo(self,enabled):
+        if not enabled:
+            self.disconnect_capture()
+            return
+        image=QImage(960,540,QImage.Format_RGB32)
+        painter=QPainter(image)
+        painter.setRenderHint(QPainter.Antialiasing)
+        paint_coast(painter,960,540)
+        painter.end()
+        scene=cv2.cvtColor(np.frombuffer(image.bits(),np.uint8).reshape(540,960,4),cv2.COLOR_BGRA2BGR)
+        if self.mode=="Original":
+            self.mode_group.buttons()[1].click()
+        self.start_worker(None,scene)
+        self.source_info.setText(local("Test image  ·  960 × 540","Тестовый кадр  ·  960 × 540"))
 
     def connect_capture(self):
         selected=self.device.currentData()
@@ -1921,15 +2233,26 @@ class MainWindow(QMainWindow):
             self.source_info.setText(local("Input changed. Select the device again.",
                                            "Устройство изменилось. Выберите источник заново."))
             return
+        self.start_worker(selected_now)
+
+    def start_worker(self,selected_now,scene=None,video_path=None):
+        self.show_studio()
         self.disconnect_capture()
+        self.home_button.setEnabled(False)
+        self.demo_button.setChecked(scene is not None)
+        self.demo_button.setEnabled(scene is not None)
+        self.hud_enabled.setEnabled(scene is None)
         self.hud_worker=None
-        if self.hud_enabled.isChecked():
+        if scene is None and self.hud_enabled.isChecked():
             self.hud_worker=SmartHUDWorker(self.tesseract_path,self.ocr_lang.currentData())
             self.configure_hud(); self.hud_worker.text.connect(self.update_hud_text)
             self.hud_worker.status.connect(self.update_hud_status)
             self.hud_worker.start()
         self.worker=CaptureWorker(selected_now,self.low_latency,self.auto_optimize.isChecked(),self.hud_worker)
         self.worker.configure(dict(self.options(),target=self.frame_target.currentData()),self.mode,self.low_latency,self.auto_optimize.isChecked())
+        self.worker.scene=scene
+        self.worker.video_path=video_path
+        self.worker.finished.connect(self.video_finished)
         self.worker.input_mode=self.input_mode.currentData()
         self.worker.codec=self.codec.currentData()
         self.worker.frame.connect(self.show_frame)
@@ -1944,6 +2267,9 @@ class MainWindow(QMainWindow):
         self.connect_button.setEnabled(False)
         self.stop_button.setEnabled(True)
     def disconnect_capture(self):
+        self.demo_button.setEnabled(True)
+        self.demo_button.setChecked(False)
+        self.hud_enabled.setEnabled(True)
         if self.worker:
             self.worker.stop()
             self.worker=None
@@ -1953,7 +2279,8 @@ class MainWindow(QMainWindow):
         self.device.setEnabled(True)
         self.rescan.setEnabled(True)
         self.input_mode.setEnabled(True)
-        self.codec.setEnabled(True)
+        self.home_button.setEnabled(True)
+        self.sync_codec()
         self.source_info.setText(local("Select a video input","Выберите источник видео"))
         self.connect_button.setEnabled(bool(self.device.count()))
         self.stop_button.setEnabled(False)
@@ -1966,6 +2293,14 @@ class MainWindow(QMainWindow):
         self.status.setStyleSheet("color:#c2b6d8")
         self.snap.setEnabled(False)
         self.last_image=None
+        if self.clean:
+            self.clean.close()
+            self.clean.clear()
+        self.ls_window.setEnabled(False)
+        self.clean_button.setEnabled(False)
+        self.render_state.setText(local("No frames","Нет кадров"))
+        self.render_state.setToolTip("")
+        self.render_state.setStyleSheet("")
         self.preview.setText(self.standby)
         self.hud_overlay.clear()
         self.hud_overlay.hide()
@@ -1974,7 +2309,7 @@ class MainWindow(QMainWindow):
         self.last_metrics = {}
         self.strip_graph.set_data([],16.67)
         self.chart.set_data([],16.67)
-        self.ai_state.setText(local("Original · effects off","Оригинал · эффекты выключены") if self.mode=="Original" else local("Ready","Готово"))
+        self.ai_state.setText(local("Paused","На паузе") if self.mode=="Original" else local("Ready","Готово"))
         self.refresh_overlay()
         for metric in self.metric_labels.values():
             metric.setText("—")
@@ -2010,13 +2345,21 @@ class MainWindow(QMainWindow):
             return
         if not self.signal_timeout.isActive():
             self.status.setStyleSheet("color:#75eed3;font-weight:700")
-        self.signal_timeout.start(2500)
-        self.status.setText("●  LIVE")
+        if self.worker.scene is None:
+            self.signal_timeout.start(2500)
+            self.status.setText("▶  FILE" if self.worker.video_path else "●  LIVE")
+        else:
+            self.status.setText("◈  DEMO")
+        self.clean_button.setEnabled(True)
+        self.ls_window.setEnabled(True)
         self.worker.frame_pending.clear()
         self.last_image=q
         if not self.snap.isEnabled():self.snap.setEnabled(True)
         pix=QPixmap.fromImage(q)
-        self.preview.setPixmap(pix.scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.FastTransformation))
+        if self.clean and self.clean.isVisible():
+            self.clean.show_image(QPixmap(pix))
+        if not self.isMinimized():
+            self.preview.setPixmap(pix.scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.FastTransformation))
         if self.fullscreen and self.fullscreen.isVisible():
             self.fullscreen.show_frame(pix)
 
@@ -2033,12 +2376,23 @@ class MainWindow(QMainWindow):
         if self.worker is None or self.sender() != self.worker:
             return
         self.last_metrics=m
-        if "scale_info" in m:self.output_info.setText(m["scale_info"])
+        error=m.get("renderer_error","")
+        status=m.get("backend","")
+        if status=="Original":
+            status=local("Original · effects off","Оригинал · эффекты выключены")
+        elif error:
+            status=local("WebGPU unavailable · ","WebGPU недоступен · ")+status
+        self.render_state.setText(status)
+        self.render_state.setToolTip(error or m.get("adapter",""))
+        self.render_state.setStyleSheet("color:#ffb999" if error else "color:#75e7d5" if status.startswith("WebGPU") else "")
+        if "scale_info" in m:
+            paused=self.clean and self.clean.isVisible() and self.ls_scale.currentIndex()>0
+            self.output_info.setText(m["scale_info"]+("  ·  LS" if paused else ""))
         self.refresh_overlay()
         if "samples" in m:
             self.chart.set_data(m["samples"],m["budget"])
             self.strip_graph.set_data(m["samples"],m["budget"])
-            self.ai_state.setText(local("Original · effects off","Оригинал · эффекты выключены") if m["backend"]=="Original" else f"Neural  {m['neural']}%   ·   "+m["quality"].split(" / ")[0])
+            self.ai_state.setText(local("Paused","На паузе") if m["backend"]=="Original" else f"Neural  {m['neural']}%   ·   "+m["quality"].split(" / ")[0])
         for k,v in m.items():
             if k in self.metric_labels:self.metric_labels[k].setText(str(v))
         if "cuda" in m:
@@ -2047,11 +2401,14 @@ class MainWindow(QMainWindow):
         data=PROFILES.get(name,self.custom.get(name))
         if not data:return
         self.lut.setCurrentText(data.get("lut","Natural"))
+        self.look.setCurrentIndex(max(0,self.look.findData(data.get("look","Neutral"))))
+        self.mix.slider.setValue(int(data.get("mix",70)))
         for k,r in self.rows.items():
             if k in data:r.slider.setValue(int(data[k]))
         self.push()
     def profile_data(self):
-        return {"lut":self.lut.currentText(),**{k:r.get() for k,r in self.rows.items()}}
+        return {"lut":self.lut.currentText(),"look":self.look.currentData(),"mix":self.mix.get(),
+                **{k:r.get() for k,r in self.rows.items()}}
     def save_preset(self):
         name,ok=QInputDialog.getText(self,"Save preset / Сохранить пресет","Preset name / Название пресета:")
         if ok and name.strip():
@@ -2067,6 +2424,8 @@ class MainWindow(QMainWindow):
         try:
             obj=read_json(Path(path),{}); data=obj["data"]
             if obj.get("schema")!="gtau-preset-v1" or data.get("lut") not in ["Natural","Vice City","Cinematic","Night Drive"]: raise ValueError("Unsupported preset format / Неподдерживаемый формат пресета")
+            if data.get("look","Neutral") not in LOOKS or not 0<=int(data.get("mix",70))<=100:
+                raise ValueError("Invalid WebGPU effect")
             for k,v in data.items():
                 if k in self.rows and not -100<=int(v)<=200: raise ValueError("Invalid slider value")
             name=str(obj.get("name","Imported preset"))[:48]; self.custom[name]=data; write_json(PRESETS_FILE,self.custom)
@@ -2081,12 +2440,37 @@ class MainWindow(QMainWindow):
     def open_fullscreen(self):
         if not self.fullscreen:
             self.fullscreen=Fullscreen(self)
-        if self.signal_timeout.isActive():
-            self.fullscreen.show_frame(self.preview.pixmap())
-        self.fullscreen.hud_overlay.setVisible(not self.hud_overlay.isHidden())
         self.fullscreen.showFullScreen()
+        if self.last_image is not None:
+            self.fullscreen.show_frame(QPixmap.fromImage(self.last_image))
+        self.fullscreen.hud_overlay.setVisible(not self.hud_overlay.isHidden())
         self.fullscreen.set_hud_text(self.hud_overlay.text())
         self.refresh_overlay()
+    def update_handoff(self):
+        external=self.ls_scale.currentIndex()>0
+        fg=self.ls_fg.currentText() if self.ls_fg.currentIndex() else local("FG off","Без FG")
+        scale=self.ls_scale.currentText() if external else "1:1"
+        self.ls_plan.setText(f"{fg}   /   {scale}")
+        self.ls_note.setText(local(
+            "External scaling selected. Studio NIS pauses while the clean window is open.",
+            "Выбрано внешнее масштабирование. Пока чистое окно открыто, NIS студии приостановлен.")
+            if external else local("For frame generation only, leave scaling off in LS.",
+                                   "Для одной генерации кадров выключите масштабирование в LS."))
+        paused=bool(self.clean and self.clean.isVisible() and external)
+        self.nis.setEnabled(not paused)
+        self.sharpness.setEnabled(self.nis.isChecked() and not paused)
+        self.scale_mode.setEnabled(not paused)
+        self.push()
+
+    def open_clean(self):
+        if self.last_image is None:
+            return
+        if not self.clean:
+            self.clean=CleanOutput()
+            self.clean.closed.connect(self.update_handoff)
+        self.clean.open_image(QPixmap.fromImage(self.last_image),self.screen())
+        self.update_handoff()
+
     def pick_ls(self):
         path,_=QFileDialog.getOpenFileName(self,"Select Lossless Scaling / Выберите Lossless Scaling","","Applications (*.exe)")
         if path:
@@ -2095,14 +2479,18 @@ class MainWindow(QMainWindow):
             settings["ls_path"]=path
             write_json(SETTINGS_FILE,settings)
     def launch_ls(self):
-        if not self.ls_path or not Path(self.ls_path).exists():
-            QMessageBox.information(self,"Lossless Scaling","Select the installed Lossless Scaling executable first / Сначала выберите установленный файл Lossless Scaling.");return
-        try:subprocess.Popen([self.ls_path],close_fds=True)
+        if not self.ls_path or not Path(self.ls_path).is_file():
+            self.pick_ls()
+            if not self.ls_path or not Path(self.ls_path).is_file():
+                return
+        try:subprocess.Popen([self.ls_path],cwd=str(Path(self.ls_path).parent),close_fds=True)
         except Exception as e:QMessageBox.warning(self,"Launch failed / Не удалось запустить",str(e))
     def save_ls(self):
         write_json(LS_PROFILE_FILE,{"beta":True,"frame_generation":self.ls_fg.currentText(),"scaling":self.ls_scale.currentText(),
             "note":"Saved handoff profile only / Сохранён только профиль-подсказка. This beta does not control undocumented Lossless Scaling settings / Эта бета не управляет скрытыми настройками Lossless Scaling."})
-        QMessageBox.information(self,"Lossless Scaling","Profile saved in GtaUmerla / Профиль сохранён. Configure/apply LSFG inside Lossless Scaling / Настройте и примените LSFG внутри Lossless Scaling; внешнее управление пока не интегрировано.")
+        QMessageBox.information(self,"Lossless Scaling",local(
+            "Saved in Miami Studio. Apply these settings in Lossless Scaling.",
+            "Профиль сохранён в студии. Примените параметры в Lossless Scaling."))
     def export_benchmark(self):
         path,_=QFileDialog.getSaveFileName(self,"Export local anonymous benchmark / Экспорт локального обезличенного теста","GtaUmerla_Benchmark.json","JSON (*.json)")
         if not path:return
@@ -2114,6 +2502,7 @@ class MainWindow(QMainWindow):
     def keyPressEvent(self,e):
         if e.key()==Qt.Key_F8:self.osd.toggle()
         elif e.key()==Qt.Key_F11:self.open_fullscreen()
+        elif e.key()==Qt.Key_F10:self.open_clean()
         else:super().keyPressEvent(e)
     def closeEvent(self,e):
         if self.download and self.download.isRunning():
@@ -2129,6 +2518,8 @@ def run_self_test():
     try:
         app=QApplication(["GtaUmerla","--self-test"])
         app.setStyle("Fusion")
+        stage="Bundled WebGPU runtime"
+        import wgpu.backends.wgpu_native
         stage="MainWindow construction"
         window=MainWindow()
         stage="Neural engine and offline translation runtime"
@@ -2186,13 +2577,11 @@ def run_self_test():
 
 
 def main():
-    app=QApplication(sys.argv); app.setStyle("Fusion")
-    splash=QLabel("GtaUmerla  ·  0.6.2 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
-    splash.setWindowFlags(Qt.SplashScreen|Qt.FramelessWindowHint); splash.setAlignment(Qt.AlignCenter)
-    splash.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10152d,stop:0.55 #20213a,stop:1 #101d29);color:#75eed3;font:bold 22px 'Segoe UI';padding:48px;border:2px solid #d677ce;border-radius:18px")
-    splash.show(); app.processEvents(); win=MainWindow()
-    from PySide6.QtCore import QTimer
-    QTimer.singleShot(800,splash.close); QTimer.singleShot(800,win.show)
+    configure_compositor(os.environ)
+    app=QApplication(sys.argv)
+    app.setStyle("Fusion")
+    win=MainWindow()
+    win.show()
     win.start_updates()
     sys.exit(app.exec())
 if __name__=="__main__":
