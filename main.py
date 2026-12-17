@@ -238,6 +238,7 @@ class MainWindow(QMainWindow):
         right=self.panel(); body.addWidget(right,2); rl=QVBoxLayout(right)
         title=QLabel("SHADER LAB"); title.setObjectName("section"); rl.addWidget(title)
         self.lut=QComboBox(); self.lut.addItems(["Natural","Vice City","Cinematic","Night Drive"]); self.lut.currentTextChanged.connect(self.push); rl.addWidget(self.lut)
+        auto=QPushButton("NVIDIA Auto Tune · Beta"); auto.clicked.connect(self.auto_tune); rl.addWidget(auto)
         scroll=QScrollArea(); scroll.setWidgetResizable(True); content=QWidget(); sl=QVBoxLayout(content)
         self.rows["grade"]=SliderRow("grade","Color grade",0,100,35); sl.addWidget(self.rows["grade"]); self.rows["grade"].changed.connect(self.push)
         for key,label,lo,hi in SLIDERS:
@@ -263,6 +264,22 @@ class MainWindow(QMainWindow):
     def gpu_text(self):
         if not self.gpu:return "NVIDIA GPU not detected · AMD unsupported in beta"
         return f"{self.gpu['name']} · {self.gpu['vram_mb']/1024:.1f} GB · {gpu_tier(self.gpu).upper()}"
+    def auto_tune(self):
+        if not self.gpu:
+            QMessageBox.information(self,"NVIDIA Auto Tune","NVIDIA GPU was not detected. AMD is not supported in this beta.")
+            return
+        v=int(self.gpu.get("vram_mb",0))
+        tier=gpu_tier(self.gpu)
+        values={
+            "entry":{"bloom":12,"glow":10,"shadow":20,"sharpen":28,"fog":0,"grain":0,"vignette":5},
+            "balanced":{"bloom":25,"glow":22,"shadow":25,"sharpen":38,"fog":5,"grain":0,"vignette":8},
+            "high":{"bloom":38,"glow":35,"shadow":32,"sharpen":48,"fog":10,"grain":3,"vignette":12},
+            "ultra":{"bloom":48,"glow":45,"shadow":38,"sharpen":55,"fog":15,"grain":5,"vignette":15}
+        }[tier]
+        for key,value in values.items():
+            self.rows[key].slider.setValue(value)
+        QMessageBox.information(self,"NVIDIA Auto Tune",f"Applied conservative {tier.upper()} visual settings for {self.gpu.get('name','NVIDIA GPU')} ({v/1024:.1f} GB VRAM). Effects still run on CPU in this beta; this is not a CUDA acceleration switch or an FPS guarantee.")
+        self.push()
     def options(self):
         d={k:r.get() for k,r in self.rows.items()}; d["lut"]=self.lut.currentText(); return d
     def push(self):
