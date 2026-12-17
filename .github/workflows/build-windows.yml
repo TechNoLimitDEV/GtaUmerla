@@ -75,6 +75,12 @@ jobs:
           if (!(Test-Path "dist\GtaUmerla.exe")) { throw "GtaUmerla.exe was not created." }
           if ((Get-Item "dist\GtaUmerla.exe").Length -lt 30000000) { throw "EXE is unexpectedly small; bundled OCR may be missing." }
 
+      - name: Smoke-test packaged EXE / Проверить собранный EXE
+        shell: pwsh
+        run: |
+          & "$PWD\dist\GtaUmerla.exe" --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Packaged EXE self-test failed: GUI or bundled OCR did not initialize." }
+
       - name: Read release version / Прочитать версию релиза
         id: version
         if: contains(github.event.head_commit.message, '[release]')

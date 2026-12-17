@@ -6,7 +6,7 @@
 - Bundled Tesseract OCR 5.5.3 and English/Russian fast models into the Windows EXE. / Tesseract OCR 5.5.3 и быстрые английская/русская модели встроены в Windows EXE.
 - Smart HUD starts without a separate OCR installation and shows recognized text in its own panel. / Smart HUD запускается без отдельной установки OCR и показывает распознанный текст в отдельной панели.
 - Fixed dependency setup by removing pip from runtime requirements; pip is packaged only for optional first-run CUDA setup. / Исправлена установка зависимостей: pip убран из runtime requirements и упаковывается отдельно для опциональной настройки CUDA при первом запуске.
-- Windows release workflow verifies the Tesseract installer SHA256, tests OCR resources, builds one EXE and publishes downloads only in Releases. / Windows workflow проверяет SHA256 установщика Tesseract, тестирует OCR-ресурсы, собирает один EXE и публикует загрузки только в Releases.
+- Windows release workflow verifies the Tesseract installer SHA256, tests OCR resources, builds one EXE, launches the packaged GUI/OCR self-test, and publishes downloads only in Releases. / Windows workflow проверяет SHA256 установщика Tesseract, тестирует OCR-ресурсы, собирает EXE, запускает проверку готового GUI/OCR и публикует загрузки только в Releases.
 
 ## 0.3.0 BETA — 2026-12-17
 - Added lightweight shader presets and adaptive CPU/CUDA processing. / Добавлены лёгкие шейдерные пресеты и адаптивная обработка CPU/CUDA.

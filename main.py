@@ -1260,6 +1260,33 @@ class MainWindow(QMainWindow):
         if self.fullscreen:self.fullscreen.close()
         e.accept()
 
+def run_self_test():
+    """Exercise the packaged GUI and bundled OCR without starting capture or CUDA downloads."""
+    app=QApplication(["GtaUmerla","--self-test"])
+    app.setStyle("Fusion")
+    window=MainWindow()
+    required=("preview","hud_overlay","hud_text_label","shader","metric_labels","latency","profiles_card")
+    missing=[name for name in required if not hasattr(window,name)]
+    if missing:
+        raise RuntimeError("Missing UI components: "+", ".join(missing))
+    if window.shader.count()<7 or len(window.metric_labels)<8:
+        raise RuntimeError("Shader presets or performance metrics did not initialize.")
+    exe=window.tesseract_path
+    if not exe or not Path(exe).is_file():
+        raise RuntimeError("Bundled Tesseract executable was not found.")
+    tessdata=Path(exe).parent/"tessdata"
+    for language in ("eng","rus"):
+        if not (tessdata/(language+".traineddata")).is_file():
+            raise RuntimeError("Missing bundled OCR language model: "+language)
+    result=subprocess.run([exe,"--list-langs"],capture_output=True,text=True,
+        encoding="utf-8",errors="replace",timeout=20,check=True)
+    available={line.strip() for line in result.stdout.splitlines()}
+    if not {"eng","rus"}.issubset(available):
+        raise RuntimeError("Bundled OCR language self-test failed.")
+    window.close()
+    return 0
+
+
 def main():
     app=QApplication(sys.argv); app.setStyle("Fusion")
     splash=QLabel("GtaUmerla  ·  0.4.0 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
@@ -1269,4 +1296,10 @@ def main():
     from PySide6.QtCore import QTimer
     QTimer.singleShot(800,splash.close); QTimer.singleShot(800,win.show)
     sys.exit(app.exec())
-if __name__=="__main__": main()
+if __name__=="__main__":
+    if "--self-test" in sys.argv:
+        try:
+            sys.exit(run_self_test())
+        except Exception:
+            sys.exit(1)
+    main()
