@@ -104,9 +104,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
           $target=Join-Path $env:RUNNER_TEMP "Тест установки\Miami Studio"
           $installer=Join-Path $PWD "dist\GtaUmerla.exe"
-          $argsList='/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR="' + $target + '"'
-          $process=Start-Process -FilePath $installer -ArgumentList $argsList -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Installer failed $($process.ExitCode)" }
+          $digest = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
+          $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          $src=(Get-Content "Launcher.cs" -Raw).Replace('@VERSION@',$version).Replace('@DIGEST@',$digest)
+          Set-Content -Path Launcher.generated.cs -Value $src -Encoding utf8BOM
+          & $compiler /nologo /target:winexe /platform:x64 /optimize+ /win32icon:assets/GtaUmerla.ico /out:dist/GtaUmerla-Launcher.exe Launcher.generated.cs
+          if ($LASTEXITCODE -ne 0) { throw "Launcher build failed" }
+          & $compiler /nologo /target:winexe /platform:x64 /define:LAUNCHER_TEST /out:dist/launcher-test.exe Launcher.generated.cs
+          if ($LASTEXITCODE -ne 0) { throw "Launcher test build failed" }
+          New-Item -ItemType Directory -Force -Path $target | Out-Null
+          $pil=Join-Path $target '_internal\PIL\_imaging.cp311-win_amd64.pyd'
+          foreach ($i in 1..2) {
+            if ($i -eq 2) { Remove-Item -LiteralPath $pil -ErrorAction Stop }
+            $process=Start-Process -FilePath "dist\launcher-test.exe" -ArgumentList ('--test-install "' + $target + '"') -Wait -PassThru
+            if ($process.ExitCode -ne 0) {
+              Get-Content launcher-error.txt -ErrorAction SilentlyContinue
+              throw "Launcher test failed $($process.ExitCode)"
+            }
+            if (!(Test-Path $pil)) { throw "Pillow missing after installation or repair" }
+          }
+          "launcher=$((Get-FileHash dist/GtaUmerla-Launcher.exe -Algorithm SHA256).Hash.ToLower())" >> $env:GITHUB_OUTPUT
           $env:LOCALAPPDATA=Join-Path $PWD ".selftest-profile"
           $exe=Join-Path $target "GtaUmerla.exe"
           if (!(Test-Path $exe)) { throw "Selected directory not used" }
@@ -150,20 +167,26 @@ jobs:
             ![Miami Studio](https://raw.githubusercontent.com/TechNoLimitDEV/GtaUmerla/${{ github.sha }}/assets/miami-studio.png)
 
             ### Русский
-            Скачайте **GtaUmerla.exe** из Assets. Это установщик для Windows 11 x64. Выберите папку, затем запускайте приложение через меню «Пуск».
+            Скачайте **GtaUmerla-Launcher.exe** для Windows x64. Выберите папку, проверьте путь и нажмите «Установить». После проверки нажмите «Запустить». При повреждении файлов закройте приложение и выберите «Обновить / починить».
+
+            Для офлайн-установки положите рядом **GtaUmerla.exe** из этого же релиза. Лаунчер сверяет SHA-256. Старый однофайловый EXE с ошибкой распаковки PIL больше не нужен.
 
             - Вкладка **Качество → NVIDIA Image Scaling**. Выберите «Скорость» ×1,25, «Баланс» ×1,5 или «Качество» ×2. Для 1080p режим ×2 даёт 3840×2160. Настройте резкость и сравните результат в A/B.
             - NIS работает с готовым видео через Direct3D 11. Это пространственное масштабирование. DLSS требует данных игрового движка, недоступных по HDMI. При сбое NIS показывается CPU · Bicubic.
             - Стеклянные кнопки и новое окно «Настройки». Для USB3 Video закройте OBS и выберите 1080p 60 → 30 и «Авто».
 
             ### English
-            Download **GtaUmerla.exe** for Windows x64. Choose the installation folder and launch from Start. Open Quality → NVIDIA Image Scaling for 1.25×, 1.5× or 2× scaling, adjustable sharpness and A/B comparison. Uses the NVIDIA Image Scaling SDK via D3D11 with a labeled CPU fallback. HDMI video lacks the engine inputs needed for DLSS. New glass controls and capture settings dialog.
+            Run **GtaUmerla-Launcher.exe** for Windows x64. The launcher checks the installer SHA-256 and supports repair. Place **GtaUmerla.exe** from this release next to the launcher for offline installation. Choose the installation folder and launch from Start. Open Quality → NVIDIA Image Scaling for 1.25×, 1.5× or 2× scaling, adjustable sharpness and A/B comparison. Uses the NVIDIA Image Scaling SDK via D3D11 with a labeled CPU fallback. HDMI video lacks the engine inputs needed for DLSS. New glass controls and capture settings dialog.
 
             [Инструкция / Guide](https://github.com/TechNoLimitDEV/GtaUmerla#readme) · [Issues](https://github.com/TechNoLimitDEV/GtaUmerla/issues)
 
-            SHA-256 · `${{ steps.binary.outputs.digest }}`
+            Launcher SHA-256 · `${{ steps.binary.outputs.launcher }}`
+
+            Setup SHA-256 · `${{ steps.binary.outputs.digest }}`
           draft: false
           prerelease: true
           make_latest: false
-          files: dist/GtaUmerla.exe
+          files: |
+            dist/GtaUmerla-Launcher.exe
+            dist/GtaUmerla.exe
 

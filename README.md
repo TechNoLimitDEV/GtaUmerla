@@ -7,7 +7,7 @@
 [![Windows release](https://img.shields.io/github/v/release/TechNoLimitDEV/GtaUmerla?include_prereleases&label=Windows%20x64&color=ef73bd&style=for-the-badge)](https://github.com/TechNoLimitDEV/GtaUmerla/releases)
 [![Build](https://img.shields.io/github/actions/workflow/status/TechNoLimitDEV/GtaUmerla/build-windows.yml?branch=main&label=Windows%20build&style=for-the-badge)](https://github.com/TechNoLimitDEV/GtaUmerla/actions)
 
-**[Скачать GtaUmerla.exe · Download](https://github.com/TechNoLimitDEV/GtaUmerla/releases)**　·　[English](#english)　·　[Помощь](https://github.com/TechNoLimitDEV/GtaUmerla/issues)
+**[Скачать GtaUmerla-Launcher.exe · Download](https://github.com/TechNoLimitDEV/GtaUmerla/releases)**　·　[English](#english)　·　[Помощь](https://github.com/TechNoLimitDEV/GtaUmerla/issues)
 
 ![Окно Miami Studio с панелью нейрообработки и шейдеров](assets/miami-studio.png)
 
@@ -16,7 +16,7 @@
 ## Быстрый старт
 
 1. Подключите PS5 к HDMI-входу карты захвата, а карту к компьютеру с Windows 11 x64. Для минимальной задержки выведите изображение на телевизор через HDMI passthrough.
-2. В [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) откройте последний релиз и скачайте **GtaUmerla.exe** из Assets. Это установщик. Выберите папку, завершите установку и запускайте GtaUmerla через «Пуск». Не переносите внутренний EXE отдельно от папки _internal.
+2. Скачайте **GtaUmerla-Launcher.exe** из [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases). Нажмите «Выбрать папку». Для непустого каталога лаунчер предложит вложенную папку GtaUmerla. Проверьте путь, нажмите «Установить», затем «Запустить». Лаунчер запомнит ваш выбор.
 3. Нажмите **Обновить**, выберите USB-карту **по названию** (например, USB Video или HDMI Capture), оставьте **1080p 60 → 30** и **Авто** и нажмите **Подключить**. Дождитесь LIVE. Сначала проверьте «Оригинал». Чтобы включить эффекты, нажмите «С обработкой» и выберите Clean HDR Lite или Performance. Сравните результат с оригиналом в режиме A/B.
 
 ### Если на ноутбуке чёрный экран
@@ -26,7 +26,11 @@
 3. По умолчанию приложение запрашивает **1920×1080 при 60 FPS**, затем 30 FPS. Режим 640×480 отклоняется. Если карта работает в OBS, закройте OBS перед подключением. Проверьте «1080p30» с FFmpeg, MJPEG или YUY2. Режимы 720p доступны вручную. Фактическое разрешение отображается в блоке «Видеовход».
 4. Если карта видна, но сигнала нет, проверьте источник вне приложения в «Камере» Windows, затем закройте её. Для игровой трансляции проверьте совместимость HDMI-сигнала и HDCP. Защищённые видеосервисы не предназначены для захвата.
 
-## Масштабирование в 0.6.0 BETA
+## Если появляется Failed to extract PIL
+
+Закройте старый однофайловый EXE. Откройте **GtaUmerla-Launcher.exe** из свежего релиза. Для восстановления закройте студию, выберите папку установленного приложения и нажмите **Обновить / починить**. Не перемещайте EXE отдельно от _internal. Если GitHub недоступен с компьютера, перенесите оба файла одного релиза в одну папку. Лаунчер проверит SHA-256 установщика **GtaUmerla.exe** перед запуском. Старые версии лаунчера привязаны к своему релизу.
+
+## Масштабирование в 0.6.1 BETA
 
 Выберите **Качество → NVIDIA Image Scaling**. Включится просмотр с обработкой. Сравните половины кадра в A/B, настройте резкость и сохраните PNG в выходном разрешении. «Оригинал» временно отключает эффекты и масштабирование. Параметры входа и частота захвата остаются прежними.
 
@@ -84,7 +88,7 @@ Tesseract с английскими и русскими моделями вхо�
 
 Select **Quality → NVIDIA Image Scaling** for D3D11 spatial upscaling with adjustable sharpness. Performance, Balanced and Quality scale each dimension by 1.25×, 1.5× and 2×. The output label identifies CPU fallback. Original bypasses scaling. HDMI capture does not provide game motion vectors or depth for DLSS.
 
-**Miami Studio 0.6.0 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Run the installer, choose a folder and launch from Start. Keep the installed executable alongside its _internal directory. Auto starts with a native DirectShow capture graph and falls back to FFmpeg and OpenCV. Manual DirectShow formats include MJPEG, YUY2 and NV12. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. The default requests 1080p60 with a 1080p30 fallback. Close OBS first. Start in Original and select Enhanced for effects. Use HDMI passthrough to a TV for the lowest input latency.
+**Miami Studio 0.6.1 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla-Launcher.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Run the installer, choose a folder and launch from Start. Keep the installed executable alongside its _internal directory. Auto starts with a native DirectShow capture graph and falls back to FFmpeg and OpenCV. Manual DirectShow formats include MJPEG, YUY2 and NV12. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. The default requests 1080p60 with a 1080p30 fallback. Close OBS first. Start in Original and select Enhanced for effects. Use HDMI passthrough to a TV for the lowest input latency.
 
 - **Quality / Color** offers seven presets and a CPU neural filter for detail and noise. Set strength to zero to bypass it. The network is trained on procedural edges and noise. Its weights and [training script](tools/train_detail.py) are included in this repository.
 - **HUD** uses bundled English and Russian OCR. For offline English-to-Russian subtitles choose English and download the optional Argos model once (196 MB, SHA-256 checked). Frames and recognized text stay on your PC. Text recognition and translations may be inaccurate.
