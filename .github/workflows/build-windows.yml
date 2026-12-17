@@ -54,7 +54,7 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
-          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?) { throw "VERSION must be semantic version x.y.z" }
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "VERSION must be semantic version x.y.z" }
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Ensure release tag is new / Проверить уникальность тега
