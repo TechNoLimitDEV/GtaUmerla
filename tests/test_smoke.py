@@ -67,5 +67,21 @@ class EffectsSmokeTest(unittest.TestCase):
     def test_hud_handles_empty_ocr(self):
         self.assertIn("текст пока не распознан",summarize_hud_text(""))
 
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+import main
+
+class ResourceSmokeTest(unittest.TestCase):
+    def test_bundled_tesseract_resource_is_discovered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            exe=root/"tesseract"/"tesseract.exe"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"test")
+            with patch.object(main.sys,"_MEIPASS",str(root),create=True):
+                self.assertEqual(main.find_bundled_tesseract(),str(exe))
+
+
 if __name__=="__main__":
     unittest.main()

@@ -29,16 +29,51 @@ jobs:
           cache: pip
 
       - name: Install dependencies / Установить зависимости
+        shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pyinstaller
+          python -m pip install -r requirements.txt
+          python -m pip install pyinstaller pillow
+          python -c "import PySide6, cv2, numpy, psutil, pytesseract; from pip._internal.cli.main import main; print('Build imports OK / Импорты сборки OK')"
+
+      - name: Bundle Tesseract OCR / Встроить Tesseract OCR
+        shell: pwsh
+        run: |
+          $url = "https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe"
+          $installer = Join-Path $env:RUNNER_TEMP "tesseract-setup.exe"
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          $expected = "BEE9E3434BD94FD65387D9BE28CD467A41F61B1275383B55B0F59A1331270AE4"
+          $actual = (Get-FileHash $installer -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "Tesseract installer SHA256 mismatch." }
+          $process = Start-Process -FilePath $installer -ArgumentList "/S" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Tesseract silent installer failed: $($process.ExitCode)" }
+          $source = Join-Path $env:ProgramFiles "Tesseract-OCR"
+          if (!(Test-Path (Join-Path $source "tesseract.exe"))) { throw "Tesseract executable not found after installation." }
+          $dest = Join-Path $PWD "vendor\tesseract"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item (Join-Path $source "*") $dest -Recurse -Force
+          $data = Join-Path $dest "tessdata"
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata" -OutFile (Join-Path $data "eng.traineddata")
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/rus.traineddata" -OutFile (Join-Path $data "rus.traineddata")
+          if (!(Test-Path (Join-Path $data "eng.traineddata")) -or !(Test-Path (Join-Path $data "rus.traineddata"))) { throw "English/Russian OCR models are missing." }
+          & (Join-Path $dest "tesseract.exe") --list-langs
+          if ($LASTEXITCODE -ne 0) { throw "Bundled Tesseract self-check failed." }
+
+      - name: Generate application icon / Создать иконку приложения
+        run: python tools/create_icon.py
 
       - name: Run tests / Запустить тесты
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: python -m unittest discover -s tests -v
 
       - name: Build standalone EXE / Собрать автономный EXE
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name GtaUmerla --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging main.py
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name GtaUmerla --icon assets/GtaUmerla.ico --add-data "vendor/tesseract;tesseract" --hidden-import cv2 --hidden-import psutil --hidden-import pytesseract --hidden-import pip._internal.cli.main --collect-all pip --collect-all packaging main.py
+          if (!(Test-Path "dist\GtaUmerla.exe")) { throw "GtaUmerla.exe was not created." }
+          if ((Get-Item "dist\GtaUmerla.exe").Length -lt 30000000) { throw "EXE is unexpectedly small; bundled OCR may be missing." }
 
       - name: Read release version / Прочитать версию релиза
         id: version
@@ -65,11 +100,11 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: GtaUmerla v${{ steps.version.outputs.version }} BETA
           body: |
-            ## GtaUmerla ${{ steps.version.outputs.version }} BETA
+            ## GtaUmerla v${{ steps.version.outputs.version }} BETA
 
-            **EN:** Download `GtaUmerla.exe` from this GitHub Release only. Lightweight shader presets work on NVIDIA, AMD and Intel systems through the CPU fallback. NVIDIA CUDA 12 acceleration is optional and can be installed locally on first launch when the driver is compatible. Smart HUD requires a separate Tesseract OCR installation.
+            **EN:** Download the self-contained GtaUmerla.exe from this Release only. Smart HUD includes Tesseract OCR 5.5.3 with English and Russian models; no separate OCR install is needed. On compatible NVIDIA systems, first launch offers automatic per-user installation of CUDA 12 runtime components. No system-wide CUDA Toolkit or administrator rights are required. If CUDA setup is skipped or unavailable, lightweight shaders use the CPU fallback on NVIDIA, AMD and Intel GPUs.
 
-            **RU:** Скачивайте `GtaUmerla.exe` только из этого GitHub Release. Лёгкие шейдеры работают на системах NVIDIA, AMD и Intel через CPU fallback. Опциональное ускорение NVIDIA CUDA 12 может быть установлено локально при первом запуске, если драйвер совместим. Для Smart HUD отдельно установите Tesseract OCR.
+            **RU:** Скачивайте автономный GtaUmerla.exe только из этого релиза. Smart HUD уже содержит Tesseract OCR 5.5.3 с английской и русской моделями — отдельно устанавливать OCR не нужно. На совместимых системах NVIDIA при первом запуске предлагается автоматическая установка компонентов CUDA 12 в профиль пользователя. Системный CUDA Toolkit и права администратора не требуются. Если CUDA недоступна или установка пропущена, лёгкие шейдеры работают через CPU на NVIDIA, AMD и Intel.
           draft: false
           prerelease: true
           make_latest: true
