@@ -1,0 +1,4 @@
+# Optional NVIDIA CUDA acceleration for source installs (CUDA 12.x).
+# Standard EXE remains usable without this optional package.
+-r requirements.txt
+cupy-cuda12x>=13.3,<14

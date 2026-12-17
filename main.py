@@ -1,17 +1,28 @@
-import sys, os, json, time, subprocess, shutil, threading
+import sys, os, json, time, subprocess, shutil, threading, re
 from pathlib import Path
 from datetime import datetime, timezone
+from collections import deque
 
 import cv2
 import numpy as np
 import psutil
+try:
+    import pytesseract
+except Exception:
+    pytesseract = None
+try:
+    import cupy as cp
+    from cupyx.scipy.ndimage import gaussian_filter as cp_gaussian_filter
+except Exception:
+    cp = None
+    cp_gaussian_filter = None
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea)
 
-APP_VERSION = "0.1.0 BETA"
+APP_VERSION = "0.2.0 BETA"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GtaUmerla"
 APP_DIR.mkdir(parents=True, exist_ok=True)
 PRESETS_FILE = APP_DIR / "presets.json"
@@ -60,7 +71,240 @@ def gpu_tier(gpu):
     v = int((gpu or {}).get("vram_mb", 0))
     return "entry" if v and v <= 4096 else "balanced" if v <= 8192 else "high" if v <= 12288 else "ultra"
 
-def effects(frame, opts, rng):
+
+class NvidiaPerformanceEngine:
+    """Optional CUDA image backend with a safe CPU fallback."""
+    def __init__(self):
+        self.cupy_enabled = False
+        self.opencv_cuda_enabled = False
+        self.last_used_cuda = False
+        self._filters = {}
+        try:
+            if cp is not None and cp.cuda.runtime.getDeviceCount() > 0:
+                self.cupy_enabled = True
+        except Exception:
+            self.cupy_enabled = False
+        try:
+            cuda = getattr(cv2, "cuda", None)
+            self.opencv_cuda_enabled = bool(cuda is not None and
+                hasattr(cuda, "getCudaEnabledDeviceCount") and
+                hasattr(cuda, "createGaussianFilter") and
+                cuda.getCudaEnabledDeviceCount() > 0)
+        except Exception:
+            self.opencv_cuda_enabled = False
+        self.cuda_available = self.cupy_enabled or self.opencv_cuda_enabled
+        self.backend_name = "CuPy CUDA" if self.cupy_enabled else ("OpenCV CUDA" if self.opencv_cuda_enabled else "CPU adaptive fallback")
+
+    def gaussian_blur(self, image, sigma):
+        if self.opencv_cuda_enabled:
+            try:
+                channels = 1 if image.ndim == 2 else image.shape[2]
+                cv_type = cv2.CV_8UC1 if channels == 1 else cv2.CV_8UC3
+                k = max(3, int(round(float(sigma)*6)) | 1)
+                key = (cv_type, k, float(sigma))
+                filt = self._filters.get(key)
+                if filt is None:
+                    filt = cv2.cuda.createGaussianFilter(cv_type, cv_type, (k,k), float(sigma))
+                    self._filters[key] = filt
+                gpu = cv2.cuda_GpuMat()
+                gpu.upload(image)
+                result = filt.apply(gpu).download()
+                self.last_used_cuda = True
+                return result
+            except Exception:
+                self.opencv_cuda_enabled = False
+                self.cuda_available = self.cupy_enabled
+                self.backend_name = "CPU adaptive fallback"
+        return cv2.GaussianBlur(image, (0,0), float(sigma))
+
+    def process(self, frame, opts, rng):
+        self.last_used_cuda = False
+        if self.cupy_enabled:
+            try:
+                result = effects_cupy(frame, opts)
+                self.last_used_cuda = True
+                return result
+            except Exception:
+                self.cupy_enabled = False
+                self.cuda_available = self.opencv_cuda_enabled
+                self.backend_name = "OpenCV CUDA" if self.opencv_cuda_enabled else "CPU adaptive fallback"
+        return effects(frame, opts, rng, self)
+
+
+def effects_cupy(frame, opts):
+    """Full-frame CUDA path for optional CuPy source installs."""
+    x = cp.asarray(frame, dtype=cp.float32) / 255.0
+    h, w = x.shape[:2]
+    lut = opts.get("lut", "Natural")
+    amount = float(opts.get("grade",35))/100.0
+    lum = .114*x[:,:,0]+.587*x[:,:,1]+.299*x[:,:,2]
+    if lut == "Vice City":
+        x[:,:,0] += (1-lum)*.035*amount
+        x[:,:,2] += (1-lum)*.075*amount + lum*.045*amount
+    elif lut == "Cinematic":
+        x[:,:,0] += (1-lum)*.045*amount
+        x[:,:,2] += lum*.06*amount
+    elif lut == "Night Drive":
+        x[:,:,0] += (1-lum)*.07*amount
+        x[:,:,2] += lum*.05*amount
+    x = (x-.5)*(float(opts.get("contrast",100))/100.0)+.5
+    x *= float(opts.get("saturation",100))/100.0
+    x *= 2.0**(float(opts.get("exposure",0))/100.0)
+    bloom=float(opts.get("bloom",0))/100.0
+    glow=float(opts.get("glow",0))/100.0
+    if bloom or glow:
+        lum=.114*x[:,:,0]+.587*x[:,:,1]+.299*x[:,:,2]
+        bright=cp.maximum(lum-.76,0)
+        blurred=cp_gaussian_filter(x,sigma=(10,10,0))
+        mask=cp_gaussian_filter(bright,sigma=9)
+        x += blurred*mask[:,:,None]*(bloom*.32+glow*.42)
+    shadow=float(opts.get("shadow",0))/100.0
+    if shadow:
+        lum=.114*x[:,:,0]+.587*x[:,:,1]+.299*x[:,:,2]
+        x += ((1-cp.clip(lum,0,1))**2*shadow*.30)[:,:,None]
+    sharp=float(opts.get("sharpen",0))/100.0
+    if sharp:
+        blurred=cp_gaussian_filter(x,sigma=(1,1,0))
+        x=x*(1+sharp*.65)-blurred*(sharp*.65)
+    fog=float(opts.get("fog",0))/100.0
+    if fog:
+        mask=cp.linspace(.02,.25,h,dtype=cp.float32)[:,None,None]*fog
+        x=x*(1-mask)+(170/255.0)*mask
+    grain=float(opts.get("grain",0))/100.0
+    if grain:
+        x += cp.random.normal(0,grain*9/255.0,(h,w,1)).astype(cp.float32)
+    vignette=float(opts.get("vignette",0))/100.0
+    if vignette:
+        xx=cp.linspace(-1,1,w,dtype=cp.float32)[None,:]
+        yy=cp.linspace(-1,1,h,dtype=cp.float32)[:,None]
+        x *= cp.clip(1-vignette*.48*(xx*xx+yy*yy),.45,1)[:,:,None]
+    return cp.asnumpy(cp.clip(x*255,0,255).astype(cp.uint8))
+
+
+class AdaptiveQualityController:
+    """Adjust expensive effects from measured processing time, not game FPS."""
+    def __init__(self):
+        self.level=0
+        self.overload_frames=0
+        self.headroom_frames=0
+    def apply(self, options):
+        out=dict(options)
+        if self.level>=1:
+            out["grain"]=0
+            out["fog"]=0
+        if self.level>=2:
+            out["bloom"]=int(out.get("bloom",0)*.65)
+            out["glow"]=int(out.get("glow",0)*.65)
+        if self.level>=3:
+            out["sharpen"]=int(out.get("sharpen",0)*.6)
+            out["shadow"]=int(out.get("shadow",0)*.8)
+        if self.level>=4:
+            out["bloom"]=out["glow"]=out["sharpen"]=out["shadow"]=0
+        return out
+    def observe(self, frame_ms, target_ms, enabled=True):
+        if not enabled:
+            self.level=0
+            self.overload_frames=self.headroom_frames=0
+            return self.level
+        if frame_ms>target_ms*.92:
+            self.overload_frames+=1
+            self.headroom_frames=0
+            if self.overload_frames>=max(30,int(1.5*1000/max(target_ms,1))):
+                self.level=min(4,self.level+1)
+                self.overload_frames=0
+        elif frame_ms<target_ms*.62:
+            self.headroom_frames+=1
+            self.overload_frames=0
+            if self.headroom_frames>=max(90,int(4*1000/max(target_ms,1))):
+                self.level=max(0,self.level-1)
+                self.headroom_frames=0
+        else:
+            self.overload_frames=self.headroom_frames=0
+        return self.level
+
+
+OBJECTIVE_WORDS=re.compile(
+    r"(mission|objective|new task|go to|reach|follow|find|deliver|collect|escape|eliminate|search|return to|drive to|press|hold|checkpoint|задан|цель|добер|следуй|найди|достав|собер|уничтож|нажм|удерж|вернись|покинь)",
+    re.IGNORECASE
+)
+
+def summarize_hud_text(raw_text):
+    lines=[re.sub(r"\\s+"," ",x).strip(" -_|:") for x in (raw_text or "").splitlines()]
+    lines=[x for x in lines if len(x)>=3]
+    unique=[]
+    seen=set()
+    for line in lines:
+        key=line.lower()
+        if key not in seen:
+            unique.append(line[:110])
+            seen.add(key)
+    if not unique:
+        return "SMART HUD · текст пока не распознан"
+    objectives=[x for x in unique if OBJECTIVE_WORDS.search(x)]
+    if objectives:
+        return "ВОЗМОЖНАЯ ЦЕЛЬ (OCR)\\n"+"\\n".join("• "+x for x in objectives[:4])
+    return "ТЕКСТ НА ЭКРАНЕ (OCR)\\n"+"\\n".join("• "+x for x in unique[:4])
+
+
+class SmartHUDWorker(QThread):
+    text=Signal(str)
+    status=Signal(str)
+    def __init__(self,tesseract_path="",language="eng"):
+        super().__init__()
+        self.tesseract_path=tesseract_path
+        self.language=language
+        self._lock=threading.Lock()
+        self._latest_frame=None
+        self._stop_event=threading.Event()
+        self._last_message=""
+    def submit_frame(self,frame):
+        with self._lock:
+            self._latest_frame=frame.copy()
+    def stop(self):
+        self._stop_event.set()
+        self.wait(4000)
+    def run(self):
+        if pytesseract is None:
+            self.status.emit("OCR wrapper unavailable; reinstall GtaUmerla.")
+            return
+        while not self._stop_event.wait(1.5):
+            with self._lock:
+                frame=self._latest_frame
+                self._latest_frame=None
+            if frame is None:
+                continue
+            exe=self.tesseract_path or shutil.which("tesseract")
+            if not exe:
+                for candidate in (r"C:\\Program Files\\Tesseract-OCR\\tesseract.exe",r"C:\\Program Files (x86)\\Tesseract-OCR\\tesseract.exe"):
+                    if Path(candidate).exists():
+                        exe=candidate
+                        break
+            if not exe or not Path(exe).exists():
+                message="OCR не настроен: установите Tesseract и укажите tesseract.exe"
+                if message!=self._last_message:
+                    self.status.emit(message)
+                    self.text.emit("SMART HUD · Установите Tesseract OCR для чтения заданий")
+                    self._last_message=message
+                continue
+            try:
+                pytesseract.pytesseract.tesseract_cmd=str(exe)
+                height,width=frame.shape[:2]
+                scale=min(1.0,1280.0/max(width,1))
+                if scale<1:
+                    frame=cv2.resize(frame,(int(width*scale),int(height*scale)),interpolation=cv2.INTER_AREA)
+                gray=cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
+                gray=cv2.threshold(gray,0,255,cv2.THRESH_BINARY+cv2.THRESH_OTSU)[1]
+                raw=pytesseract.image_to_string(gray,lang=self.language,config="--oem 3 --psm 6",timeout=2)
+                self.text.emit(summarize_hud_text(raw))
+                self.status.emit("OCR активен · анализ видимого текста раз в ~1.5 сек")
+                self._last_message=""
+            except Exception as exc:
+                message="OCR: "+str(exc)[:140]
+                if message!=self._last_message:
+                    self.status.emit(message)
+                    self._last_message=message
+
+def effects(frame, opts, rng, engine=None):
     out = frame.copy()
     lut = opts.get("lut","Natural")
     amount = opts.get("grade",35)/100.0
@@ -83,8 +327,9 @@ def effects(frame, opts, rng):
     glow = opts.get("glow",0)/100.0
     if bloom or glow:
         bright = cv2.threshold(cv2.cvtColor(out,cv2.COLOR_BGR2GRAY),195,255,cv2.THRESH_BINARY)[1]
-        blur = cv2.GaussianBlur(out,(0,0),10)
-        mask = cv2.GaussianBlur(bright,(0,0),9).astype(np.float32)[...,None]/255.0
+        blur = engine.gaussian_blur(out,10) if engine else cv2.GaussianBlur(out,(0,0),10)
+        mask_blur = engine.gaussian_blur(bright,9) if engine else cv2.GaussianBlur(bright,(0,0),9)
+        mask = mask_blur.astype(np.float32)[...,None]/255.0
         out = np.clip(out.astype(np.float32)+blur.astype(np.float32)*mask*(bloom*.32+glow*.42),0,255).astype(np.uint8)
     shadow = opts.get("shadow",0)/100.0
     if shadow:
@@ -93,7 +338,7 @@ def effects(frame, opts, rng):
         out=cv2.cvtColor(cv2.merge([l,a,b]),cv2.COLOR_LAB2BGR)
     sharp=opts.get("sharpen",0)/100.0
     if sharp:
-        blur=cv2.GaussianBlur(out,(0,0),1.0)
+        blur=engine.gaussian_blur(out,1.0) if engine else cv2.GaussianBlur(out,(0,0),1.0)
         out=cv2.addWeighted(out,1+sharp*.65,blur,-sharp*.65,0)
     fog=opts.get("fog",0)/100.0
     if fog:
@@ -112,55 +357,126 @@ def effects(frame, opts, rng):
     return out
 
 class CaptureWorker(QThread):
-    frame = Signal(QImage)
-    status = Signal(str,bool)
-    metrics = Signal(dict)
-    def __init__(self,index,low_latency=False):
-        super().__init__(); self.index=index; self.stop_event=threading.Event()
-        self.lock=threading.Lock(); self.opts=dict(PROFILES["Natural"]); self.mode="Processed"
-        self.low_latency=low_latency; self.rng=np.random.default_rng(); self.proc=psutil.Process(os.getpid())
-    def configure(self,opts,mode,low_latency):
-        with self.lock: self.opts=dict(opts); self.mode=mode; self.low_latency=low_latency
+    frame=Signal(QImage)
+    status=Signal(str,bool)
+    metrics=Signal(dict)
+    def __init__(self,index,low_latency=False,auto_optimize=True,hud_worker=None):
+        super().__init__()
+        self.index=index
+        self.stop_event=threading.Event()
+        self.lock=threading.Lock()
+        self.opts=dict(PROFILES["Natural"])
+        self.mode="Processed"
+        self.low_latency=low_latency
+        self.auto_optimize=auto_optimize
+        self.hud_worker=hud_worker
+        self.rng=np.random.default_rng()
+        self.proc=psutil.Process(os.getpid())
+        self.engine=NvidiaPerformanceEngine()
+        self.adaptive=AdaptiveQualityController()
+    def configure(self,opts,mode,low_latency,auto_optimize=None):
+        with self.lock:
+            self.opts=dict(opts)
+            self.mode=mode
+            self.low_latency=low_latency
+            if auto_optimize is not None:
+                self.auto_optimize=auto_optimize
     def stop(self):
-        self.stop_event.set(); self.wait(4000)
+        self.stop_event.set()
+        self.wait(4000)
     def run(self):
         cap=cv2.VideoCapture(self.index,cv2.CAP_DSHOW)
         if not cap.isOpened():
-            cap.release(); self.status.emit("Не удалось открыть карту захвата. Проверьте устройство и драйвер.",False); return
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH,1920); cap.set(cv2.CAP_PROP_FRAME_HEIGHT,1080)
-        cap.set(cv2.CAP_PROP_FPS,60); cap.set(cv2.CAP_PROP_BUFFERSIZE,1)
-        w=int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)); h=int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            cap.release()
+            self.status.emit("Не удалось открыть карту захвата. Проверьте устройство и драйвер.",False)
+            return
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH,1920)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT,1080)
+        cap.set(cv2.CAP_PROP_FPS,60)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE,1)
+        w=int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        h=int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         source_fps=cap.get(cv2.CAP_PROP_FPS) or 60
-        self.status.emit(f"HDMI {w}×{h} · {source_fps:.0f} FPS (requested 1080p60)",True)
-        n=0; over=0; t0=time.perf_counter()
+        target_ms=1000.0/max(source_fps,1)
+        self.status.emit(f"HDMI {w}×{h} · {source_fps:.0f} FPS · {self.engine.backend_name}",True)
+        n=0
+        over=0
+        cuda_frames=0
+        t0=time.perf_counter()
+        last_hud=0.0
+        frame_times=deque(maxlen=120)
         while not self.stop_event.is_set():
             ok,original=cap.read()
-            if not ok: time.sleep(.004); continue
-            with self.lock: opts=dict(self.opts); mode=self.mode; low=self.low_latency
+            if not ok:
+                time.sleep(.004)
+                continue
+            with self.lock:
+                opts=dict(self.opts)
+                mode=self.mode
+                low=self.low_latency
+                auto=self.auto_optimize
             if low:
-                opts["grain"]=0; opts["fog"]=0
+                opts["grain"]=0
+                opts["fog"]=0
+            effective=self.adaptive.apply(opts) if auto else opts
             start=time.perf_counter()
-            processed=effects(original,opts,self.rng)
+            processed=self.engine.process(original,effective,self.rng)
             elapsed=(time.perf_counter()-start)*1000
-            if elapsed>16.67: over+=1
-            if mode=="Original": display=original
+            frame_times.append(elapsed)
+            self.adaptive.observe(elapsed,target_ms,auto)
+            if elapsed>target_ms:
+                over+=1
+            if self.engine.last_used_cuda:
+                cuda_frames+=1
+            if self.hud_worker and time.perf_counter()-last_hud>=1.5:
+                self.hud_worker.submit_frame(original)
+                last_hud=time.perf_counter()
+            if mode=="Original":
+                display=original
             elif mode=="A/B":
-                display=processed.copy(); cut=display.shape[1]//2
-                display[:,:cut]=original[:,:cut]; cv2.line(display,(cut,0),(cut,h-1),(190,255,80),2)
-            else: display=processed
+                display=processed.copy()
+                cut=display.shape[1]//2
+                display[:,:cut]=original[:,:cut]
+                cv2.line(display,(cut,0),(cut,h-1),(190,255,80),2)
+            else:
+                display=processed
             rgb=cv2.cvtColor(display,cv2.COLOR_BGR2RGB)
             q=QImage(rgb.data,rgb.shape[1],rgb.shape[0],int(rgb.strides[0]),QImage.Format_RGB888).copy()
-            self.frame.emit(q); n+=1
+            self.frame.emit(q)
+            n+=1
             now=time.perf_counter()
             if now-t0>=1:
-                try: cpu=f"{self.proc.cpu_percent():.0f}%"; ram=f"{self.proc.memory_info().rss/1024**3:.2f} GB"
-                except Exception: cpu=ram="N/A"
-                gpu=detect_nvidia(); g=gpu[0] if gpu else {}
-                self.metrics.emit({"fps":f"{n/(now-t0):.1f}","frame_ms":f"{elapsed:.1f} ms","over":str(over),
-                    "cpu":cpu,"ram":ram,"gpu":f"{g.get('gpu','N/A')}%","temp":f"{g.get('temp','N/A')} °C",
-                    "vram":f"{g.get('used_mb',0)/1024:.1f}/{g.get('vram_mb',0)/1024:.1f} GB" if g else "N/A"})
-                n=0; over=0; t0=now
-        cap.release(); self.status.emit("Захват остановлен",False)
+                try:
+                    cpu=f"{self.proc.cpu_percent():.0f}%"
+                    ram=f"{self.proc.memory_info().rss/1024**3:.2f} GB"
+                except Exception:
+                    cpu=ram="N/A"
+                gpu=detect_nvidia()
+                g=gpu[0] if gpu else {}
+                avg=float(np.mean(frame_times)) if frame_times else elapsed
+                p95=float(np.percentile(frame_times,95)) if frame_times else elapsed
+                cuda_state="ACTIVE" if cuda_frames else ("AVAILABLE" if self.engine.cuda_available else "OFF")
+                self.metrics.emit({
+                    "fps":f"{n/(now-t0):.1f}",
+                    "frame_ms":f"{avg:.1f} ms",
+                    "p95":f"{p95:.1f} ms",
+                    "over":str(over),
+                    "cpu":cpu,
+                    "ram":ram,
+                    "gpu":f"{g.get('gpu','N/A')}%",
+                    "temp":f"{g.get('temp','N/A')} °C",
+                    "vram":f"{g.get('used_mb',0)/1024:.1f}/{g.get('vram_mb',0)/1024:.1f} GB" if g else "N/A",
+                    "backend":self.engine.backend_name,
+                    "cuda":cuda_state,
+                    "quality":f"L{self.adaptive.level if auto else 0} · {'AUTO' if auto else 'MANUAL'}"
+                })
+                n=0
+                over=0
+                cuda_frames=0
+                t0=now
+        cap.release()
+        self.status.emit("Захват остановлен",False)
+
 
 class SliderRow(QWidget):
     changed=Signal()
@@ -175,23 +491,48 @@ class SliderRow(QWidget):
 
 class Fullscreen(QMainWindow):
     def __init__(self,parent):
-        super().__init__(parent); self.setWindowTitle("GtaUmerla Fullscreen Preview")
-        self.label=QLabel("Ожидание HDMI-сигнала"); self.label.setAlignment(Qt.AlignCenter)
-        self.label.setStyleSheet("background:#000;color:#c7ff72;font-size:22px"); self.setCentralWidget(self.label)
+        super().__init__(parent)
+        self.setWindowTitle("GtaUmerla Fullscreen Preview")
+        self.label=QLabel("Ожидание HDMI-сигнала")
+        self.label.setAlignment(Qt.AlignCenter)
+        self.label.setStyleSheet("background:#000;color:#c7ff72;font-size:22px")
+        self.hud_overlay=QLabel("SMART HUD · ожидание",self.label)
+        self.hud_overlay.setGeometry(14,14,480,100)
+        self.hud_overlay.setWordWrap(True)
+        self.hud_overlay.setStyleSheet("background:rgba(5,10,16,210);color:#c7ff72;border:1px solid #78934c;border-radius:8px;padding:9px;font-size:11pt")
+        self.hud_overlay.raise_()
+        self.setCentralWidget(self.label)
     def show_frame(self,pix):
         self.label.setPixmap(pix.scaled(self.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        self.hud_overlay.raise_()
+    def set_hud_text(self,text):
+        self.hud_overlay.setText(text[:500])
+        self.hud_overlay.adjustSize()
+        self.hud_overlay.setFixedWidth(min(max(380,self.width()//3),620))
+        self.hud_overlay.raise_()
     def keyPressEvent(self,e):
-        if e.key() in (Qt.Key_Escape,Qt.Key_F11): self.close()
-        else: super().keyPressEvent(e)
+        if e.key() in (Qt.Key_Escape,Qt.Key_F11):
+            self.close()
+        else:
+            super().keyPressEvent(e)
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__(); self.setWindowTitle(f"GtaUmerla {APP_VERSION} · NVIDIA Visual Studio")
-        self.resize(1360,900); self.worker=None; self.low_latency=False; self.mode="Processed"
-        self.gpus=detect_nvidia(); self.gpu=self.gpus[0] if self.gpus else {}
-        self.ls_path=read_json(SETTINGS_FILE,{}).get("ls_path","")
+        self.resize(1360,900)
+        self.worker=None
+        self.hud_worker=None
+        self.low_latency=False
+        self.mode="Processed"
+        self.gpus=detect_nvidia()
+        self.gpu=self.gpus[0] if self.gpus else {}
+        settings=read_json(SETTINGS_FILE,{})
+        self.ls_path=settings.get("ls_path","")
+        self.tesseract_path=settings.get("tesseract_path","")
         self.custom=read_json(PRESETS_FILE,{})
-        self.rows={}; self.fullscreen=None; self.last_metrics={}
+        self.rows={}
+        self.fullscreen=None
+        self.last_metrics={}
         self.build_ui(); self.apply_profile("Natural")
     def panel(self):
         p=QFrame(); p.setObjectName("panel"); return p
@@ -223,13 +564,26 @@ class MainWindow(QMainWindow):
         self.preview=QLabel("GTAUMERLA · HDMI PREVIEW\n\nПодключите карту захвата и нажмите Connect")
         self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(600,340)
         self.preview.setStyleSheet("background:#050910;border:1px solid #27394e;border-radius:10px;color:#8192a7;font-size:15pt")
+        self.hud_overlay=QLabel("SMART HUD · подключите HDMI",self.preview)
+        self.hud_overlay.setGeometry(14,14,440,88)
+        self.hud_overlay.setWordWrap(True)
+        self.hud_overlay.setStyleSheet("background:rgba(5,10,16,210);color:#c7ff72;border:1px solid #78934c;border-radius:8px;padding:8px;font-size:10pt")
+        self.hud_overlay.raise_()
         left.addWidget(self.preview,1)
         actions=QHBoxLayout()
         for label,mode in [("Original","Original"),("Processed","Processed"),("A/B Split","A/B")]:
             btn=QPushButton(label); btn.clicked.connect(lambda _,m=mode:self.set_mode(m)); actions.addWidget(btn)
         full=QPushButton("Fullscreen · F11"); full.clicked.connect(self.open_fullscreen); actions.addWidget(full)
         self.latency=QPushButton("Low Input Lag: OFF"); self.latency.clicked.connect(self.toggle_latency); actions.addWidget(self.latency)
+        self.auto_optimize=QCheckBox("Auto Optimize"); self.auto_optimize.setChecked(True); self.auto_optimize.toggled.connect(self.push); actions.addWidget(self.auto_optimize)
+        self.hud_enabled=QCheckBox("Smart HUD"); self.hud_enabled.setChecked(True); self.hud_enabled.toggled.connect(self.toggle_hud); actions.addWidget(self.hud_enabled)
         left.addLayout(actions)
+        hud_panel=self.panel(); hrow=QHBoxLayout(hud_panel)
+        hud_title=QLabel("SMART HUD · OCR"); hud_title.setObjectName("section"); hrow.addWidget(hud_title)
+        self.ocr_lang=QComboBox(); self.ocr_lang.addItem("English","eng"); self.ocr_lang.addItem("Русский","rus"); self.ocr_lang.addItem("English + Русский","eng+rus"); hrow.addWidget(self.ocr_lang)
+        choose_ocr=QPushButton("Select Tesseract"); choose_ocr.clicked.connect(self.select_tesseract); hrow.addWidget(choose_ocr)
+        self.hud_status=QLabel("OCR optional · install Tesseract to read visible mission text"); self.hud_status.setObjectName("muted"); hrow.addWidget(self.hud_status,1)
+        left.addWidget(hud_panel)
         prof=self.panel(); pl=QVBoxLayout(prof); title=QLabel("VISUAL PROFILES"); title.setObjectName("section"); pl.addWidget(title)
         prow=QHBoxLayout(); self.profile=QComboBox(); self.profile.addItems(list(PROFILES)+list(self.custom)); self.profile.currentTextChanged.connect(self.apply_profile); prow.addWidget(self.profile,1)
         save=QPushButton("Save preset"); save.clicked.connect(self.save_preset); prow.addWidget(save)
@@ -246,8 +600,16 @@ class MainWindow(QMainWindow):
         sl.addStretch(); scroll.setWidget(content); rl.addWidget(scroll,1)
         perf=self.panel(); pv=QVBoxLayout(perf); pt=QLabel("LIVE PERFORMANCE · APP METRICS"); pt.setObjectName("section"); pv.addWidget(pt)
         grid=QGridLayout(); self.metric_labels={}
-        for i,(key,label) in enumerate([("fps","Capture FPS"),("frame_ms","Processing"),("gpu","GPU load"),("temp","GPU temp"),("vram","VRAM"),("cpu","CPU"),("ram","App RAM"),("over","Over-budget frames")]):
-            grid.addWidget(QLabel(label),i//4*2,i%4); val=QLabel("--"); val.setStyleSheet("color:#c7ff72;font-weight:700;font-size:12pt"); grid.addWidget(val,i//4*2+1,i%4); self.metric_labels[key]=val
+        for i,(key,label) in enumerate([
+            ("fps","Capture FPS"),("frame_ms","Avg frame"),("p95","P95 frame"),("backend","Backend"),
+            ("gpu","GPU load"),("temp","GPU temp"),("vram","VRAM"),("cuda","CUDA use"),
+            ("quality","Auto quality"),("cpu","CPU"),("ram","App RAM"),("over","Over-budget")
+        ]):
+            grid.addWidget(QLabel(label),i//4*2,i%4)
+            val=QLabel("--")
+            val.setStyleSheet("color:#c7ff72;font-weight:700;font-size:11pt")
+            grid.addWidget(val,i//4*2+1,i%4)
+            self.metric_labels[key]=val
         pv.addLayout(grid); root.addWidget(perf)
         ls=self.panel(); ll=QHBoxLayout(ls); ll.addWidget(QLabel("LOSSLESS SCALING · BETA HANDOFF"))
         self.ls_fg=QComboBox(); self.ls_fg.addItems(["Off","LSFG 2×","LSFG 3×","LSFG 4×"]); ll.addWidget(self.ls_fg)
@@ -278,20 +640,74 @@ class MainWindow(QMainWindow):
         }[tier]
         for key,value in values.items():
             self.rows[key].slider.setValue(value)
-        QMessageBox.information(self,"NVIDIA Auto Tune",f"Applied conservative {tier.upper()} visual settings for {self.gpu.get('name','NVIDIA GPU')} ({v/1024:.1f} GB VRAM). Effects still run on CPU in this beta; this is not a CUDA acceleration switch or an FPS guarantee.")
+        self.auto_optimize.setChecked(True)
+        QMessageBox.information(self,"NVIDIA Auto Tune",f"Applied conservative {tier.upper()} settings for {self.gpu.get('name','NVIDIA GPU')} ({v/1024:.1f} GB VRAM). The engine uses CUDA when a compatible CuPy/OpenCV CUDA runtime is available; otherwise it falls back to CPU and adapts effect quality. No FPS guarantee.")
         self.push()
     def options(self):
         d={k:r.get() for k,r in self.rows.items()}; d["lut"]=self.lut.currentText(); return d
     def push(self):
-        if self.worker and self.worker.isRunning(): self.worker.configure(self.options(),self.mode,self.low_latency)
+        if self.worker and self.worker.isRunning():
+            self.worker.configure(self.options(),self.mode,self.low_latency,self.auto_optimize.isChecked())
+    def select_tesseract(self):
+        path,_=QFileDialog.getOpenFileName(self,"Select Tesseract OCR executable","","tesseract.exe (tesseract.exe)")
+        if path:
+            self.tesseract_path=path
+            settings=read_json(SETTINGS_FILE,{})
+            settings["tesseract_path"]=path
+            write_json(SETTINGS_FILE,settings)
+            self.hud_status.setText("Tesseract selected · reconnect capture to restart OCR")
+            if self.hud_worker and self.hud_worker.isRunning():
+                self.hud_worker.tesseract_path=path
+    def update_hud_text(self,text):
+        self.hud_overlay.setText(text[:500])
+        self.hud_overlay.adjustSize()
+        self.hud_overlay.setFixedWidth(440)
+        self.hud_overlay.raise_()
+        if self.fullscreen and self.fullscreen.isVisible():
+            self.fullscreen.set_hud_text(text)
+    def update_hud_status(self,text):
+        self.hud_status.setText(text)
+    def toggle_hud(self,enabled):
+        if not hasattr(self,"hud_status"):
+            return
+        if enabled:
+            self.hud_overlay.setText("SMART HUD · OCR включится при подключении HDMI")
+            if self.worker and self.worker.isRunning() and (self.hud_worker is None or not self.hud_worker.isRunning()):
+                self.hud_worker=SmartHUDWorker(self.tesseract_path,self.ocr_lang.currentData())
+                self.hud_worker.text.connect(self.update_hud_text)
+                self.hud_worker.status.connect(self.update_hud_status)
+                self.hud_worker.start()
+                self.worker.hud_worker=self.hud_worker
+        else:
+            if self.worker:
+                self.worker.hud_worker=None
+            if self.hud_worker:
+                self.hud_worker.stop()
+                self.hud_worker=None
+            self.hud_overlay.setText("SMART HUD · выключен")
     def set_mode(self,m): self.mode=m; self.push()
     def connect_capture(self):
-        self.disconnect_capture(); self.worker=CaptureWorker(self.device.value(),self.low_latency)
-        self.worker.configure(self.options(),self.mode,self.low_latency)
-        self.worker.frame.connect(self.show_frame); self.worker.status.connect(self.set_status); self.worker.metrics.connect(self.update_metrics); self.worker.start()
+        self.disconnect_capture()
+        self.hud_worker=None
+        if self.hud_enabled.isChecked():
+            self.hud_worker=SmartHUDWorker(self.tesseract_path,self.ocr_lang.currentData())
+            self.hud_worker.text.connect(self.update_hud_text)
+            self.hud_worker.status.connect(self.update_hud_status)
+            self.hud_worker.start()
+        self.worker=CaptureWorker(self.device.value(),self.low_latency,self.auto_optimize.isChecked(),self.hud_worker)
+        self.worker.configure(self.options(),self.mode,self.low_latency,self.auto_optimize.isChecked())
+        self.worker.frame.connect(self.show_frame)
+        self.worker.status.connect(self.set_status)
+        self.worker.metrics.connect(self.update_metrics)
+        self.worker.start()
         self.status.setText("CONNECTING…")
     def disconnect_capture(self):
-        if self.worker: self.worker.stop(); self.worker=None
+        if self.worker:
+            self.worker.stop()
+            self.worker=None
+        if self.hud_worker:
+            self.hud_worker.stop()
+            self.hud_worker=None
         self.status.setText("DISCONNECTED")
     def set_status(self,s,ok):
         self.status.setText(("● CONNECTED · " if ok else "● DISCONNECTED · ")+s)
@@ -342,10 +758,15 @@ class MainWindow(QMainWindow):
     def open_fullscreen(self):
         self.fullscreen=Fullscreen(self)
         if self.preview.pixmap():self.fullscreen.show_frame(self.preview.pixmap())
+        self.fullscreen.set_hud_text(self.hud_overlay.text())
         self.fullscreen.showFullScreen()
     def pick_ls(self):
         path,_=QFileDialog.getOpenFileName(self,"Select Lossless Scaling","","Applications (*.exe)")
-        if path:self.ls_path=path; write_json(SETTINGS_FILE,{"ls_path":path})
+        if path:
+            self.ls_path=path
+            settings=read_json(SETTINGS_FILE,{})
+            settings["ls_path"]=path
+            write_json(SETTINGS_FILE,settings)
     def launch_ls(self):
         if not self.ls_path or not Path(self.ls_path).exists():
             QMessageBox.information(self,"Lossless Scaling","Select the installed Lossless Scaling executable first.");return
