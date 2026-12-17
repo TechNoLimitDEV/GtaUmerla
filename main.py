@@ -5,6 +5,9 @@ from collections import deque
 
 import cv2
 import usb_capture
+import directshow
+from launch_view import Home,select_mode
+from PySide6.QtWidgets import QStackedWidget
 from miami_gpu import Renderer, LOOKS, configure_compositor
 import gpu_probe
 from scaling import VideoScaler, RATIOS
@@ -766,6 +769,7 @@ class CaptureWorker(QThread):
         self.scaler=VideoScaler()
         self.renderer=Renderer()
         self.scene=None
+        self.video_path=None
         self.redraw=threading.Event()
         self.adaptive=AdaptiveQualityController()
     def configure(self,opts,mode,low_latency,auto_optimize=None):
@@ -818,8 +822,12 @@ class CaptureWorker(QThread):
                 self.status.emit(message,True)
                 last_info=message
         demo=self.scene is not None
-        stream=self.scene_frames() if demo else usb_capture.frames(
-            self.index,self.input_mode,self.stop_event,report,codec=self.codec)
+        if demo:
+            stream=self.scene_frames()
+        elif self.video_path:
+            stream=usb_capture.local_video(self.video_path,self.stop_event)
+        else:
+            stream=usb_capture.frames(self.index,self.input_mode,self.stop_event,report,codec=self.codec)
         for original,source_fps,backend,dark in stream:
             if not dark and not demo:
                 report(f"{backend}  ·  {original.shape[1]} × {original.shape[0]}  ·  {source_fps:g} FPS")
@@ -1328,7 +1336,9 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(STUDIO_STYLE)
         host = QWidget()
         host.setObjectName("studio")
-        self.setCentralWidget(host)
+        self.pages=QStackedWidget()
+        self.setCentralWidget(self.pages)
+        self.pages.addWidget(host)
         root = QVBoxLayout(host)
         root.setContentsMargins(10, 8, 10, 10)
         root.setSpacing(9)
@@ -1354,7 +1364,8 @@ class MainWindow(QMainWindow):
         logo = QLabel()
         logo.setPixmap(make_hero_art(256,256).scaled(32,32,Qt.KeepAspectRatio,Qt.SmoothTransformation))
         header.addWidget(logo)
-        label(header, "GtaUmerla", "brand")
+        self.home_button=action(header,"◈  Miami",self.show_home)
+        self.home_button.setToolTip(local("Home","Главная"))
         self.edition=label(header, "MIAMI   /   "+APP_VERSION, "edition")
         header.addStretch()
         self.device=QComboBox()
@@ -1395,7 +1406,10 @@ class MainWindow(QMainWindow):
         self.clean_button.setEnabled(False)
         self.input_mode=QComboBox()
         self.input_mode.setAccessibleName(local("Input format","Формат захвата"))
-        self.input_mode.addItem("1080p 60 → 30","auto")
+        self.input_mode.addItem(local("Auto · 1080/720","Авто · 1080/720"),"auto")
+        self.input_mode.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.input_mode.setMinimumWidth(125)
+        self.input_mode.view().setMinimumWidth(265)
         for fmt in ("1080p60","1080p30","720p60","720p30"):
             self.input_mode.addItem(fmt,fmt)
         heading.addWidget(self.input_mode)
@@ -1726,7 +1740,88 @@ class MainWindow(QMainWindow):
         action(profiles,local("Report a bug","Сообщить об ошибке"),lambda:__import__("webbrowser").open(TELEGRAM))
 
         self.setup_updates(root,profiles)
+        self.manual=None
+        self.mode_key=None
+        self.device.currentIndexChanged.connect(self.reset_card_mode)
+        self.input_mode.currentIndexChanged.connect(self.sync_codec)
+        action(ge,local("Device modes","Режимы карты"),self.card_modes)
         self.refresh_devices()
+        self.home=Home(self)
+        self.pages.addWidget(self.home)
+        self.home.theme.setCurrentText(read_json(SETTINGS_FILE,{}).get("theme","Orbit"))
+        self.home.theme.currentTextChanged.connect(self.save_theme)
+        self.show_home()
+
+    def save_theme(self,name):
+        data=read_json(SETTINGS_FILE,{})
+        data["theme"]=name
+        try:
+            write_json(SETTINGS_FILE,data)
+        except OSError:
+            pass
+
+    def show_home(self):
+        if not self.worker:
+            self.home.sync()
+            self.pages.setCurrentWidget(self.home)
+
+    def show_studio(self):
+        self.pages.setCurrentIndex(0)
+
+    def sync_codec(self):
+        custom=isinstance(self.input_mode.currentData(),tuple)
+        if custom:
+            self.codec.setCurrentIndex(self.codec.findData("native"))
+        self.codec.setEnabled(not self.worker and not custom)
+
+    def reset_card_mode(self):
+        source=self.device.currentData()
+        if source and self.mode_key and self.mode_key!=source.key:
+            self.input_mode.setCurrentIndex(0)
+            self.input_mode.removeItem(self.input_mode.count()-1)
+            self.mode_key=None
+
+    def card_modes(self):
+        source=self.device.currentData()
+        if self.worker or not source:
+            return
+        try:
+            mode=select_mode(self,source)
+        except (RuntimeError,OSError,AttributeError) as exc:
+            QMessageBox.information(self,"DirectShow",local(
+                "Close Streamlabs or OBS and retry, or use Auto. ",
+                "Закройте Streamlabs или OBS и повторите либо выберите «Авто». ")+str(exc))
+            return
+        if mode:
+            if self.mode_key:
+                self.input_mode.removeItem(self.input_mode.count()-1)
+            w,h,code,interval=mode
+            self.mode_key=source.key
+            self.input_mode.addItem(f"{w}×{h} · {10_000_000/interval:.2f} · {directshow.format_name(code)}",mode)
+            self.input_mode.setCurrentIndex(self.input_mode.count()-1)
+            self.input_mode.setToolTip(self.input_mode.currentText())
+
+    def manual_source(self):
+        name,ok=QInputDialog.getText(self,"DirectShow",local(
+            "Exact device name from Streamlabs or OBS","Точное имя устройства из Streamlabs или OBS"))
+        if ok and name.strip():
+            name=name.strip()
+            self.manual=usb_capture.Input(name,"manual:"+name,[(cv2.CAP_DSHOW,None)])
+            self.refresh_devices()
+            self.device.setCurrentIndex(self.device.findText(name))
+            self.home.sync()
+
+    def open_video(self):
+        path,_=QFileDialog.getOpenFileName(self,local("Video","Видео"),"","Video (*.mp4 *.mkv *.avi *.mov *.webm)")
+        if path and Path(path).is_file():
+            self.start_worker(None,video_path=path)
+
+    def video_finished(self):
+        if self.worker and self.sender()==self.worker and self.worker.video_path:
+            ok=self.last_image is not None
+            self.disconnect_capture()
+            self.source_info.setText(local("Playback finished","Видео завершено") if ok else
+                                     local("Cannot decode file","Не удалось открыть видео"))
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
@@ -1966,6 +2061,7 @@ class MainWindow(QMainWindow):
                 if control.isChecked()!=switch.isChecked(): control.click()
             for field,source in zip(fields,inputs):
                 if field.isEnabled(): source.setCurrentIndex(field.currentIndex())
+            self.sync_codec()
             if start: self.connect_capture()
         dialog.deleteLater()
 
@@ -2083,24 +2179,30 @@ class MainWindow(QMainWindow):
 
     def refresh_devices(self):
         previous=self.device.currentData()
+        self.device.blockSignals(True)
         self.device.clear()
         self.device.setPlaceholderText(local("No video inputs","Нет источников"))
         try:
             sources=usb_capture.discover()
         except Exception as exc:
             self.source_info.setText(local("Device scan failed","Ошибка поиска устройств")+" · "+str(exc)[:120])
-            self.connect_button.setEnabled(False)
-            return
+            sources=[]
+        if self.manual and not any(d.name==self.manual.name for d in sources):
+            sources.append(self.manual)
         for i,source in enumerate(sources):
             title=source.name
             if sum(d.name==title for d in sources)>1:
-                title+=" · "+("DS" if source.routes[0][0]==cv2.CAP_DSHOW else "MF")+" "+str(source.routes[0][1]+1)
+                title+=" · "+("DS" if source.routes[0][0]==cv2.CAP_DSHOW else "MF")+" "+str((source.routes[0][1] if source.routes[0][1] is not None else source.ordinal)+1)
             self.device.addItem(title,source)
             if previous and previous.key==source.key:
                 self.device.setCurrentIndex(i)
         if sources and self.device.currentIndex()<0:
             self.device.setCurrentIndex(0)
+        self.device.blockSignals(False)
+        self.reset_card_mode()
         self.connect_button.setEnabled(bool(sources))
+        if hasattr(self,"home"):
+            self.home.sync()
         self.source_info.setText(local("Select the USB capture card. Start with Auto.",
             "USB · 1920 × 1080 · 60 → 30 FPS") if sources else
             local("Connect a USB capture card and click Refresh.",
@@ -2133,8 +2235,10 @@ class MainWindow(QMainWindow):
             return
         self.start_worker(selected_now)
 
-    def start_worker(self,selected_now,scene=None):
+    def start_worker(self,selected_now,scene=None,video_path=None):
+        self.show_studio()
         self.disconnect_capture()
+        self.home_button.setEnabled(False)
         self.demo_button.setChecked(scene is not None)
         self.demo_button.setEnabled(scene is not None)
         self.hud_enabled.setEnabled(scene is None)
@@ -2147,6 +2251,8 @@ class MainWindow(QMainWindow):
         self.worker=CaptureWorker(selected_now,self.low_latency,self.auto_optimize.isChecked(),self.hud_worker)
         self.worker.configure(dict(self.options(),target=self.frame_target.currentData()),self.mode,self.low_latency,self.auto_optimize.isChecked())
         self.worker.scene=scene
+        self.worker.video_path=video_path
+        self.worker.finished.connect(self.video_finished)
         self.worker.input_mode=self.input_mode.currentData()
         self.worker.codec=self.codec.currentData()
         self.worker.frame.connect(self.show_frame)
@@ -2173,7 +2279,8 @@ class MainWindow(QMainWindow):
         self.device.setEnabled(True)
         self.rescan.setEnabled(True)
         self.input_mode.setEnabled(True)
-        self.codec.setEnabled(True)
+        self.home_button.setEnabled(True)
+        self.sync_codec()
         self.source_info.setText(local("Select a video input","Выберите источник видео"))
         self.connect_button.setEnabled(bool(self.device.count()))
         self.stop_button.setEnabled(False)
@@ -2240,7 +2347,7 @@ class MainWindow(QMainWindow):
             self.status.setStyleSheet("color:#75eed3;font-weight:700")
         if self.worker.scene is None:
             self.signal_timeout.start(2500)
-            self.status.setText("●  LIVE")
+            self.status.setText("▶  FILE" if self.worker.video_path else "●  LIVE")
         else:
             self.status.setText("◈  DEMO")
         self.clean_button.setEnabled(True)

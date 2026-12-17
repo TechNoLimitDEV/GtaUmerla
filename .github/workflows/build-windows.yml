@@ -80,7 +80,7 @@ jobs:
           if errorlevel 1 exit /b 1
           cl /nologo /std:c++17 /EHsc /O2 /MT /LD nis_win.cpp /link /OUT:nis_win.dll d3d11.lib
           if errorlevel 1 exit /b 1
-          python -c "import directshow, scaling; directshow.load(); scaling.test_shader()"
+          python -c "import directshow, scaling; directshow.load(); directshow.devices(); scaling.test_shader()"
 
       - name: Build unpacked Windows app
         shell: pwsh
@@ -180,21 +180,17 @@ jobs:
           body: |
             ## GtaUmerla v${{ steps.version.outputs.version }} BETA
 
-            ![Miami Studio](https://raw.githubusercontent.com/TechNoLimitDEV/GtaUmerla/${{ github.sha }}/assets/miami-studio.png)
+            ![Miami Studio](https://raw.githubusercontent.com/TechNoLimitDEV/GtaUmerla/${{ github.sha }}/assets/themes.jpg)
 
             ### Русский
-            **Setup 1** · Лаунчер распаковывает ZIP прямо на выбранный диск. Можно распаковать GtaUmerla-Portable.zip вручную и запустить GtaUmerla.exe внутри.
+            Скачайте **GtaUmerla-Launcher.exe** и **GtaUmerla-Portable.zip** в одну папку. Запустите лаунчер или распакуйте ZIP целиком и откройте GtaUmerla.exe. При обновлении сохраните папку Data.
 
-            Скачайте **GtaUmerla-Launcher.exe** для Windows x64. Выберите папку, проверьте путь и нажмите «Установить». После проверки нажмите «Запустить». При повреждении файлов закройте приложение и выберите «Обновить / починить».
-
-            Для офлайн-установки положите рядом **GtaUmerla-Portable.zip** из этого же релиза. Лаунчер сверяет SHA-256. Старый однофайловый EXE с ошибкой распаковки PIL больше не нужен.
-
-            - Вкладка **Качество → NVIDIA Image Scaling**. Выберите «Скорость» ×1,25, «Баланс» ×1,5 или «Качество» ×2. Для 1080p режим ×2 даёт 3840×2160. Настройте резкость и сравните результат в A/B.
-            - NIS работает с готовым видео через Direct3D 11. Это пространственное масштабирование. DLSS требует данных игрового движка, недоступных по HDMI. При сбое NIS показывается CPU · Bicubic.
-            - Стеклянные кнопки и новое окно «Настройки». Для USB3 Video закройте OBS и выберите 1080p 60 → 30 и «Авто».
+            - Выбор источника и три оформления. Поиск через DirectShow и Media Foundation, ручной ввод имени, выбор разрешения, FPS и формата драйвера.
+            - WebGPU с приоритетом Direct3D 12, 18 дополнительных эффектов, сравнение A/B и демо без карты. При недоступности WebGPU остаётся базовая обработка CUDA/CPU.
+            - F10 открывает чистое окно для внешнего Lossless Scaling. Настройте LSFG в самом LS. Обработка до 1080p, масштабирование NIS до 4K.
 
             ### English
-            Run **GtaUmerla-Launcher.exe** for Windows x64. The launcher checks the installer SHA-256 and supports repair. Place **GtaUmerla-Portable.zip** from this release next to the launcher for offline installation. Choose the installation folder and launch from Start. Open Quality → NVIDIA Image Scaling for 1.25×, 1.5× or 2× scaling, adjustable sharpness and A/B comparison. Uses the NVIDIA Image Scaling SDK via D3D11 with a labeled CPU fallback. HDMI video lacks the engine inputs needed for DLSS. New glass controls and capture settings dialog.
+            Download the launcher and portable ZIP together, or extract the entire ZIP and run GtaUmerla.exe. This beta adds native device enumeration, driver modes, WebGPU grading, three home themes, silent video playback and a clean output window for external Lossless Scaling.
 
             [Инструкция / Guide](https://github.com/TechNoLimitDEV/GtaUmerla#readme) · [Issues](https://github.com/TechNoLimitDEV/GtaUmerla/issues)
 

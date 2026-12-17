@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <wrl/client.h>
 #include <vector>
+#include <string>
 #include <mutex>
 #include <atomic>
 #include <cmath>
@@ -85,30 +86,103 @@ public:
 };
 
 #define CHECK(expr) do {HRESULT hr_=(expr); if(FAILED(hr_)) return hr_;} while(0)
-static HRESULT bindVideo(const wchar_t* name,int occurrence,IBaseFilter** result) {
+struct Apartment {
+    HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    ~Apartment(){if(SUCCEEDED(hr)) CoUninitialize();}
+    bool ok() const {return SUCCEEDED(hr) || hr==RPC_E_CHANGED_MODE;}
+};
+static std::wstring property(IPropertyBag* bag,const wchar_t* field){
+    VARIANT v; VariantInit(&v);
+    std::wstring value;
+    if(SUCCEEDED(bag->Read(field,&v,nullptr)) && v.vt==VT_BSTR && v.bstrVal)
+        value=v.bstrVal;
+    VariantClear(&v);
+    return value;
+}
+using DeviceCallback=void (__cdecl *)(const wchar_t*,const wchar_t*);
+using ModeCallback=void (__cdecl *)(int,int,DWORD,LONGLONG,LONGLONG,LONGLONG);
+
+// Listing reads only the moniker. Device activation is reserved for an explicit
+// properties request or capture. Use the same identifiers in both operations.
+static HRESULT bindVideo(const wchar_t* name,int occurrence,IBaseFilter** result,
+                         DeviceCallback report=nullptr) {
     ComPtr<ICreateDevEnum> devices;
     ComPtr<IEnumMoniker> list;
     CHECK(CoCreateInstance(CLSID_SystemDeviceEnum,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&devices)));
-    if(devices->CreateClassEnumerator(CLSID_VideoInputDeviceCategory,&list,0)!=S_OK) return VFW_E_NOT_FOUND;
+    HRESULT hr=devices->CreateClassEnumerator(CLSID_VideoInputDeviceCategory,&list,0);
+    if(FAILED(hr)) return hr;
+    if(hr!=S_OK) return report?S_OK:VFW_E_NOT_FOUND;
     ComPtr<IMoniker> item;
     while(list->Next(1,item.ReleaseAndGetAddressOf(),nullptr)==S_OK){
         ComPtr<IPropertyBag> bag;
         if(FAILED(item->BindToStorage(nullptr,nullptr,IID_PPV_ARGS(&bag)))) continue;
-        VARIANT v; VariantInit(&v);
-        bool match=SUCCEEDED(bag->Read(L"FriendlyName",&v,nullptr)) && v.vt==VT_BSTR &&
-                   v.bstrVal && _wcsicmp(name,v.bstrVal)==0;
-        VariantClear(&v);
-        if(match && occurrence--==0)
+        auto friendly=property(bag.Get(),L"FriendlyName");
+        if(friendly.empty()) friendly=property(bag.Get(),L"Description");
+        auto path=property(bag.Get(),L"DevicePath");
+        if(friendly.empty() && path.empty()) continue;
+        if(report){
+            report(friendly.empty()?L"Video input":friendly.c_str(),path.c_str());
+            continue;
+        }
+        bool match=occurrence<0 ? (!path.empty() && _wcsicmp(name,path.c_str())==0)
+                                : (_wcsicmp(name,friendly.c_str())==0 && occurrence--==0);
+        if(match)
             return item->BindToObject(nullptr,nullptr,IID_IBaseFilter,reinterpret_cast<void**>(result));
     }
-    return VFW_E_NOT_FOUND;
+    return report ? S_OK : VFW_E_NOT_FOUND;
+}
+extern "C" __declspec(dllexport) long video_list(DeviceCallback report){
+    if(!report) return E_INVALIDARG;
+    Apartment com;
+    if(!com.ok()) return com.hr;
+    try{return bindVideo(nullptr,0,nullptr,report);}catch(...){return E_FAIL;}
+}
+static bool supported(int w,int h){
+    // RGB24 is copied without padding. Require a DWORD-aligned scan line.
+    return w>=160 && h>=120 && w<=3840 && h<=2160 && (w%4)==0;
+}
+extern "C" __declspec(dllexport) long video_modes(const wchar_t* name,int ordinal,ModeCallback report){
+    if(!name || !report) return E_INVALIDARG;
+    Apartment com;
+    if(!com.ok()) return com.hr;
+    try {
+        ComPtr<IBaseFilter> input;
+        ComPtr<IGraphBuilder> graph;
+        ComPtr<ICaptureGraphBuilder2> builder;
+        ComPtr<IAMStreamConfig> config;
+        CHECK(bindVideo(name,ordinal,&input));
+        CHECK(CoCreateInstance(CLSID_FilterGraph,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&graph)));
+        CHECK(CoCreateInstance(CLSID_CaptureGraphBuilder2,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&builder)));
+        CHECK(builder->SetFiltergraph(graph.Get()));
+        CHECK(graph->AddFilter(input.Get(),L"Video properties"));
+        CHECK(builder->FindInterface(&PIN_CATEGORY_CAPTURE,&MEDIATYPE_Video,input.Get(),
+                                     IID_IAMStreamConfig,reinterpret_cast<void**>(config.GetAddressOf())));
+        int count=0,bytes=0;
+        CHECK(config->GetNumberOfCapabilities(&count,&bytes));
+        if(bytes<int(sizeof(VIDEO_STREAM_CONFIG_CAPS)) || bytes>65536) return E_FAIL;
+        std::vector<BYTE> caps(bytes);
+        for(int i=0;i<count;i++){
+            AM_MEDIA_TYPE* mt=nullptr;
+            if(config->GetStreamCaps(i,&mt,caps.data())!=S_OK || !mt) continue;
+            auto range=reinterpret_cast<const VIDEO_STREAM_CONFIG_CAPS*>(caps.data());
+            REFERENCE_TIME* interval=nullptr;
+            auto info=bitmap(*mt,&interval);
+            if(info && supported(info->biWidth,abs(info->biHeight)))
+                report(info->biWidth,abs(info->biHeight),mt->subtype.Data1,*interval,
+                       range->MinFrameInterval,range->MaxFrameInterval);
+            clearType(*mt);
+            CoTaskMemFree(mt);
+        }
+        return S_OK;
+    } catch(...){return E_FAIL;}
 }
 static HRESULT setProfile(IAMStreamConfig* config,int width,int height,int fps,int fourcc) {
     int n=0,bytes=0;
     CHECK(config->GetNumberOfCapabilities(&n,&bytes));
     if(bytes<int(sizeof(VIDEO_STREAM_CONFIG_CAPS)) || bytes>65536) return E_FAIL;
     std::vector<BYTE> caps(bytes);
-    const LONGLONG desired=llround(10000000.0/fps);
+    // A negative value specifies an exact 100 ns frame interval, e.g. 59.94 Hz.
+    const LONGLONG desired=fps<0 ? -LONGLONG(fps) : llround(10000000.0/fps);
     for(int i=0;i<n;i++){
         AM_MEDIA_TYPE* mt=nullptr;
         if(config->GetStreamCaps(i,&mt,caps.data())!=S_OK || !mt) continue;
@@ -145,7 +219,7 @@ struct Source {
         if(filter) filter->SetCallback(nullptr,1);
     }
     HRESULT open(const wchar_t* name,int ordinal,int w,int h,int fps,int fourcc){
-        if(!name || (w!=1920 && w!=1280) || (h!=1080 && h!=720) || fps<1) return E_INVALIDARG;
+        if(!name || !supported(w,h) || fps==0) return E_INVALIDARG;
         CHECK(bindVideo(name,ordinal,&input));
         CHECK(CoCreateInstance(CLSID_FilterGraph,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&graph)));
         CHECK(CoCreateInstance(CLSID_CaptureGraphBuilder2,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&builder)));

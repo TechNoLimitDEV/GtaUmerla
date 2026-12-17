@@ -18,33 +18,63 @@ class Input:
     ordinal: int = 0
 
 
-def discover(enumerate_fn=None):
+    native_path: str = ""
+
+
+def device_key(path):
+    path=(path or "").lower()
+    usb=re.search(r'usb#vid_[^#]+#[^#]+',path)
+    return usb[0] if usb else path
+
+
+def discover(enumerate_fn=None,native_fn=None):
     if enumerate_fn is None:
-        if sys.platform != "win32":
+        if sys.platform!="win32":
             return []
-        from cv2_enumerate_cameras import enumerate_cameras as enumerate_fn
+        native_fn=native_fn or directshow.devices
+        def enumerate_fn(api):
+            from cv2_enumerate_cameras import enumerate_cameras
+            return enumerate_cameras(api)
     devices={}
     errors=[]
     for api in (cv2.CAP_DSHOW,cv2.CAP_MSMF):
         try:
-            cameras=enumerate_fn(api)
+            cameras=list(enumerate_fn(api))
         except Exception as exc:
             errors.append(exc)
             continue
         same_name={}
         for cam in cameras:
-            name=cam.name.strip() or "Video input"
-            path=(cam.path or "").lower()
-            # DirectShow may wrap the same USB symbolic link in a moniker.
-            usb=re.search(r'usb#vid_[^#]+#[^#]+',path)
-            key=usb[0] if usb else path or f"{api}:{name}:{cam.index}"
+            name=(cam.name or "").strip() or "Video input"
+            key=device_key(cam.path) or f"{api}:{name}:{cam.index}"
             if key in devices and any(route[0]==api for route in devices[key].routes):
                 key+=f":{api}:{cam.index}"
             ordinal=same_name.get(name,0)
             same_name[name]=ordinal+1
             devices.setdefault(key,Input(name,key,ordinal=ordinal)).routes.append((api,cam.index))
-    if len(errors)==2:
-        raise RuntimeError(str(errors[0]))
+    if native_fn:
+        try:
+            native=list(native_fn())
+        except Exception as exc:
+            errors.append(exc)
+            native=[]
+        counts={}
+        for name,path in native:
+            ordinal=counts.get(name,0)
+            counts[name]=ordinal+1
+            key=device_key(path)
+            item=devices.get(key)
+            if not key:
+                item=next((d for d in devices.values() if d.name==name and d.ordinal==ordinal
+                           and any(api==cv2.CAP_DSHOW for api,_ in d.routes)),None)
+            if item is None:
+                key=key or f"native:{name}:{ordinal}"
+                item=devices[key]=Input(name,key)
+            item.name,item.ordinal,item.native_path=name,ordinal,path
+            if not any(api==cv2.CAP_DSHOW for api,_ in item.routes):
+                item.routes.append((cv2.CAP_DSHOW,None))
+    if not devices and len(errors)==(3 if native_fn else 2):
+        raise RuntimeError(str(errors[-1]))
     def rank(d):
         if re.search("integrated|webcam|built.in|front|facetime|virtual|infrared",d.name,re.I):
             return 2
@@ -90,9 +120,19 @@ class NativeVideo:
 
 
 def profiles(device,mode,route):
-    for fmt in MODES[mode]:
+    if isinstance(mode,tuple):
+        w,h,code,interval=mode
+        yield (w,h,-interval),-2,0,code
+        return
+    formats_to_try=MODES[mode]
+    if mode=="auto" and route=="auto":
+        formats_to_try=formats_to_try+MODES["720p60"]+MODES["720p30"]
         if any(api==cv2.CAP_DSHOW for api,_ in device.routes):
-            if route in ("auto","native"):
+            for fmt in formats_to_try:
+                yield fmt,-2,0,None
+    for fmt in formats_to_try:
+        if any(api==cv2.CAP_DSHOW for api,_ in device.routes):
+            if route in ("auto","native") and not (mode=="auto" and route=="auto"):
                 yield fmt,-2,0,None
             elif route.startswith("native-"):
                 yield fmt,-2,0,route.split("-")[1]
@@ -105,7 +145,8 @@ def profiles(device,mode,route):
         formats=("MJPG","YUY2",None) if route=="auto" else (route,)
         for fourcc in formats:
             for api,index in device.routes:
-                yield fmt,api,index,fourcc
+                if index is not None:
+                    yield fmt,api,index,fourcc
 
 
 def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
@@ -113,6 +154,7 @@ def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
     emulate=open_fn is not None or sys.platform!="win32"
     open_fn=open_fn or cv2.VideoCapture
     started=time.monotonic()
+    failures=queue.SimpleQueue()
     for fmt,api,index,fourcc in profiles(device,mode,codec):
         if time.monotonic()-started>45:
             break
@@ -121,7 +163,9 @@ def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
         if api<0 and emulate:
             continue
         backend={-2:"DirectShow Native",-1:"FFmpeg",cv2.CAP_DSHOW:"DirectShow",cv2.CAP_MSMF:"Media Foundation"}[api]
-        profile=f"{fourcc or 'UVC'} {fmt[1]}p{fmt[2]}"
+        label=directshow.format_name(fourcc) if isinstance(fourcc,int) else fourcc
+        fps_label=fmt[2] if fmt[2]>0 else round(-10_000_000/fmt[2],2)
+        profile=f"{label or 'UVC'} {fmt[1]}p{fps_label}"
         progress(backend+" · "+profile)
         inbox=queue.Queue(maxsize=1)
         cancelled=threading.Event()
@@ -163,8 +207,8 @@ def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
                         except queue.Empty:
                             pass
                     box.put_nowait((image,rate))
-            except (cv2.error,RuntimeError,OSError,StopIteration,ValueError,ImportError):
-                pass
+            except (cv2.error,RuntimeError,OSError,StopIteration,ValueError,ImportError) as exc:
+                if api==-2: failures.put(str(exc))
             finally:
                 if cap is not None:
                     cap.release()
@@ -219,11 +263,31 @@ def frames(device,mode,stop,progress,open_fn=None,timeout=3.0,codec="auto"):
                         break
                     window_start=now
                     count=0
-                yield image,rate,backend+(" · "+fourcc if fourcc else ""),False
+                yield image,rate,backend+(" · "+label if label else ""),False
                 deadline=time.monotonic()+timeout
                 started=time.monotonic()
         finally:
             cancelled.set()
             reader.join(.35)
     if not stop.is_set():
+        if isinstance(mode,tuple) and not failures.empty():
+            raise RuntimeError(failures.get())
         raise RuntimeError("no-video")
+
+def local_video(path,stop):
+    """Pace local playback by the video clock. No audio or network input."""
+    cap=cv2.VideoCapture(path,cv2.CAP_FFMPEG)
+    try:
+        fps=cap.get(cv2.CAP_PROP_FPS)
+        fps=fps if 1<=fps<=240 else 30
+        deadline=time.monotonic()
+        while not stop.is_set():
+            ok,image=cap.read()
+            if not ok:
+                break
+            if stop.wait(max(0,deadline-time.monotonic())):
+                return
+            yield image,fps,"File",False
+            deadline=max(deadline+1/fps,time.monotonic())
+    finally:
+        cap.release()
