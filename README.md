@@ -36,6 +36,9 @@ pip install -r requirements.txt
 python main.py
 ```
 
+## Community hardware statistics
+Users can voluntarily submit a benchmark through **Issues → Community benchmark**. This lets the project collect results across different NVIDIA models, VRAM sizes, drivers and capture cards instead of relying on the maintainer's PC alone. Do not submit serial numbers, account names or other personal data. Submissions are reviewed manually; there is no background telemetry.
+
 ## Support
 [Telegram: Sokratsq](https://t.me/Sokratsq). Send GPU model, driver version, capture-card model and a short description when reporting issues.
 
