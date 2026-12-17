@@ -892,7 +892,7 @@ class MainWindow(QMainWindow):
         gc=QVBoxLayout(gpu_card); gc.setContentsMargins(10,10,10,10); gc.setSpacing(7)
         gtitle=QLabel("GPU STATUS / ВИДЕОКАРТА"); gtitle.setObjectName("section"); gc.addWidget(gtitle)
         self.gpu_label=QLabel(self.gpu_text()); self.gpu_label.setWordWrap(True); self.gpu_label.setObjectName("muted"); gc.addWidget(self.gpu_label)
-        self.cuda_status_label=QLabel("CUDA: checking / проверка…"); self.cuda_status_label.setWordWrap(True); self.cuda_status_label.setStyleSheet("color:#caff78;font-weight:700"); gc.addWidget(self.cuda_status_label)
+        self.cuda_status_label=QLabel("CUDA READY / CUDA ГОТОВА" if load_cuda_runtime() else ("NVIDIA CUDA OPTIONAL / CUDA ОПЦИОНАЛЬНА" if self.gpu else "CPU FALLBACK / РЕЗЕРВНЫЙ CPU")); self.cuda_status_label.setWordWrap(True); self.cuda_status_label.setStyleSheet("color:#caff78;font-weight:700"); gc.addWidget(self.cuda_status_label)
         self.hud_side_status=QLabel("OCR: bundled / встроен" if self.tesseract_path else "OCR: checking / проверка…")
         self.hud_side_status.setObjectName("muted"); gc.addWidget(self.hud_side_status)
         side.addWidget(gpu_card)
@@ -965,7 +965,7 @@ class MainWindow(QMainWindow):
         # Shader Lab / Лаборатория шейдеров
         self.shader_card=self.panel(); sh=QVBoxLayout(self.shader_card); sh.setContentsMargins(13,12,13,13); sh.setSpacing(10)
         shhead=QHBoxLayout(); st=QLabel("SHADER LAB / ЛАБОРАТОРИЯ ШЕЙДЕРОВ"); st.setObjectName("section"); shhead.addWidget(st); shhead.addStretch()
-        self.shader=QComboBox(); self.shader.addItems(list(SHADER_PRESETS)+["Custom / Пользовательский"]); self.shader.setMinimumWidth(250); shhead.addWidget(self.shader)
+        self.shader=QComboBox(); self.shader.addItems(list(SHADER_PRESETS)+["Custom / Пользовательский"]); self.shader.setMinimumWidth(250); self.shader.currentTextChanged.connect(self.apply_shader); shhead.addWidget(self.shader)
         self.lut=QComboBox(); self.lut.addItems(["Natural","Vice City","Cinematic","Night Drive"]); self.lut.currentTextChanged.connect(self.push); self.lut.currentTextChanged.connect(self.mark_shader_custom); self.lut.setMaximumWidth(170); shhead.addWidget(self.lut)
         sh.addLayout(shhead)
         presetrow=QGridLayout(); presetrow.setSpacing(8)
