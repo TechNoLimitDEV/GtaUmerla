@@ -1,0 +1,52 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Background="#100F1D" TextElement.Foreground="#FAF8FF" TextElement.FontFamily="Segoe UI" TextElement.FontSize="14">
+<Grid.Resources>
+ <LinearGradientBrush x:Key="glass" StartPoint="0,0" EndPoint="0,1">
+ <GradientStop Color="#42F5EDFF" Offset="0"/><GradientStop Color="#1CCAC1FF" Offset=".5"/><GradientStop Color="#13ACA3E4" Offset=".51"/><GradientStop Color="#26CFBFFF" Offset="1"/>
+ </LinearGradientBrush>
+ <LinearGradientBrush x:Key="sun" StartPoint="0,0" EndPoint="1,.3">
+ <GradientStop Color="#FFD39E" Offset="0"/><GradientStop Color="#FF9A88" Offset=".55"/><GradientStop Color="#FF85BD" Offset="1"/>
+ </LinearGradientBrush>
+ <Style TargetType="Button">
+ <Setter Property="Foreground" Value="White"/><Setter Property="FontWeight" Value="SemiBold"/>
+ <Setter Property="Background" Value="{StaticResource glass}"/><Setter Property="Cursor" Value="Hand"/>
+ <Setter Property="Padding" Value="18,11"/><Setter Property="Template"><Setter.Value>
+ <ControlTemplate TargetType="Button">
+ <Border Name="shell" CornerRadius="13" BorderThickness="1" BorderBrush="#55FFFFFF" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+ <Grid><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/><Border x:Name="shine" Margin="-9,-6" CornerRadius="10" Background="White" Opacity="0"/></Grid>
+ </Border>
+ <ControlTemplate.Triggers>
+ <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="shine" Property="Opacity" Value=".13"/></Trigger>
+ <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="shell" Property="BorderBrush" Value="White"/></Trigger>
+ <Trigger Property="IsPressed" Value="True"><Setter TargetName="shell" Property="Opacity" Value=".72"/></Trigger>
+ <Trigger Property="IsEnabled" Value="False"><Setter TargetName="shell" Property="Opacity" Value=".5"/></Trigger>
+ </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+</Grid.Resources>
+<Grid.RowDefinitions><RowDefinition Height="207"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+<Grid Name="hero">
+<Image Name="art" Stretch="Fill"/>
+<Rectangle><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#F7100F1D" Offset="0"/><GradientStop Color="#B0100F1D" Offset=".36"/><GradientStop Color="#00100F1D" Offset=".67"/></LinearGradientBrush></Rectangle.Fill></Rectangle>
+<Rectangle VerticalAlignment="Bottom" Height="59"><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#00100F1D" Offset="0"/><GradientStop Color="#100F1D" Offset="1"/></LinearGradientBrush></Rectangle.Fill></Rectangle>
+<StackPanel Margin="34,42,0,0" HorizontalAlignment="Left">
+<TextBlock Text="M I A M I    /    S T U D I O" FontSize="12" FontWeight="Bold" Foreground="#FFC4AD"/>
+<TextBlock Text="GtaUmerla" FontSize="49" FontWeight="Bold" Margin="-2,1,0,9"/>
+<Border HorizontalAlignment="Left" Background="{StaticResource glass}" CornerRadius="11" Padding="11,4"><TextBlock Name="version" FontSize="12" FontWeight="SemiBold"/></Border>
+</StackPanel>
+<StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" Margin="14">
+<Button Name="mini" Content="−" Padding="12,6" Margin="0,0,7,0"/><Button Name="exit" Content="×" Padding="12,6"/>
+</StackPanel>
+</Grid>
+<StackPanel Grid.Row="1" Margin="34,5,34,0">
+<TextBlock Name="heading" FontSize="19" FontWeight="SemiBold"/>
+<Border Background="#1D1B2E" BorderBrush="#39364B" BorderThickness="1" CornerRadius="16" Padding="16,8,8,8" Margin="0,12,0,18">
+<DockPanel>
+<Button Name="browse" DockPanel.Dock="Right"/>
+<Path Data="M1,5 L9,5 12,8 23,8 23,21 1,21 Z" Stroke="#FFBC9B" StrokeThickness="1.7" StrokeLineJoin="Round" Width="26" Height="26" VerticalAlignment="Center"/>
+<Grid Margin="12,0"><TextBlock Name="hint" VerticalAlignment="Center" Foreground="#ACA7C4"/><TextBlock Name="folder" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/></Grid>
+</DockPanel></Border>
+<DockPanel Height="52"><TextBlock Name="percent" DockPanel.Dock="Right" FontWeight="Bold" Foreground="#FFB9A8" FontSize="18" Margin="12,0,0,0"/><TextBlock Name="status" Foreground="#D4CFE6" TextWrapping="Wrap"/></DockPanel>
+<Border Background="#302D44" CornerRadius="4" Height="7"><Border Name="fill" HorizontalAlignment="Left" Width="0" Background="{StaticResource sun}" CornerRadius="4"/></Border>
+<StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,26,0,0">
+<Button Name="launch" MinWidth="136" Margin="0,0,12,0"/><Button Name="install" MinWidth="184" Background="{StaticResource sun}" Foreground="#251429"/>
+</StackPanel>
+</StackPanel>
+</Grid>

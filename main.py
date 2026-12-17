@@ -30,8 +30,17 @@ from PySide6.QtWidgets import (QApplication, QDialog, QMainWindow, QWidget, QLab
     QVBoxLayout, QHBoxLayout, QGridLayout, QSlider, QComboBox, QSpinBox, QCheckBox,
     QFileDialog, QMessageBox, QInputDialog, QFrame, QScrollArea, QProgressDialog)
 
-APP_VERSION = "0.6.1 BETA"
-APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GtaUmerla"
+APP_VERSION = "0.6.2 BETA"
+PORTABLE = getattr(sys,"frozen",False) and Path(sys.executable).with_name("portable.txt").is_file()
+if PORTABLE:
+    APP_DIR=Path(sys.executable).parent/"Data"
+    temp_dir=APP_DIR/"Temp"
+    temp_dir.mkdir(parents=True,exist_ok=True)
+    os.environ.update(TEMP=str(temp_dir),TMP=str(temp_dir),TMPDIR=str(temp_dir))
+    import tempfile
+    tempfile.tempdir=str(temp_dir)
+else:
+    APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "GtaUmerla"
 APP_DIR.mkdir(parents=True, exist_ok=True)
 CUDA_RUNTIME_DIR = APP_DIR / "cuda_runtime_v14"
 CUDA_ERROR = ""
@@ -2178,7 +2187,7 @@ def run_self_test():
 
 def main():
     app=QApplication(sys.argv); app.setStyle("Fusion")
-    splash=QLabel("GtaUmerla  ·  0.6.1 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
+    splash=QLabel("GtaUmerla  ·  0.6.2 BETA\n\nNEON VISUAL ENHANCEMENT STUDIO\nСТУДИЯ УЛУЧШЕНИЯ ИЗОБРАЖЕНИЯ\n\nPS5  ·  HDMI CAPTURE  ·  SMART HUD")
     splash.setWindowFlags(Qt.SplashScreen|Qt.FramelessWindowHint); splash.setAlignment(Qt.AlignCenter)
     splash.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10152d,stop:0.55 #20213a,stop:1 #101d29);color:#75eed3;font:bold 22px 'Segoe UI';padding:48px;border:2px solid #d677ce;border-radius:18px")
     splash.show(); app.processEvents(); win=MainWindow()

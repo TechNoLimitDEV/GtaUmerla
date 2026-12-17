@@ -13,6 +13,10 @@
 
 </div>
 
+## Установка на D: или другой диск
+
+При ошибке Setup 1 скачайте **GtaUmerla-Portable.zip**, распакуйте целиком в пустую папку и запустите GtaUmerla.exe внутри неё. Сохраните portable.txt. В папке Data лежат настройки, модели и временные файлы студии. Новый лаунчер использует тот же ZIP без запуска Setup.
+
 ## Быстрый старт
 
 1. Подключите PS5 к HDMI-входу карты захвата, а карту к компьютеру с Windows 11 x64. Для минимальной задержки выведите изображение на телевизор через HDMI passthrough.
@@ -28,9 +32,9 @@
 
 ## Если появляется Failed to extract PIL
 
-Закройте старый однофайловый EXE. Откройте **GtaUmerla-Launcher.exe** из свежего релиза. Для восстановления закройте студию, выберите папку установленного приложения и нажмите **Обновить / починить**. Не перемещайте EXE отдельно от _internal. Если GitHub недоступен с компьютера, перенесите оба файла одного релиза в одну папку. Лаунчер проверит SHA-256 установщика **GtaUmerla.exe** перед запуском. Старые версии лаунчера привязаны к своему релизу.
+Закройте старый однофайловый EXE. Откройте **GtaUmerla-Launcher.exe** из свежего релиза. Для восстановления закройте студию, выберите папку установленного приложения и нажмите **Обновить / починить**. Не перемещайте EXE отдельно от _internal. Если GitHub недоступен с компьютера, перенесите оба файла одного релиза в одну папку. Лаунчер проверит SHA-256 архива **GtaUmerla-Portable.zip** перед запуском. Старые версии лаунчера привязаны к своему релизу.
 
-## Масштабирование в 0.6.1 BETA
+## Масштабирование в 0.6.2 BETA
 
 Выберите **Качество → NVIDIA Image Scaling**. Включится просмотр с обработкой. Сравните половины кадра в A/B, настройте резкость и сохраните PNG в выходном разрешении. «Оригинал» временно отключает эффекты и масштабирование. Параметры входа и частота захвата остаются прежними.
 
@@ -88,7 +92,7 @@ Tesseract с английскими и русскими моделями вхо�
 
 Select **Quality → NVIDIA Image Scaling** for D3D11 spatial upscaling with adjustable sharpness. Performance, Balanced and Quality scale each dimension by 1.25×, 1.5× and 2×. The output label identifies CPU fallback. Original bypasses scaling. HDMI capture does not provide game motion vectors or depth for DLSS.
 
-**Miami Studio 0.6.1 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla-Launcher.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Run the installer, choose a folder and launch from Start. Keep the installed executable alongside its _internal directory. Auto starts with a native DirectShow capture graph and falls back to FFmpeg and OpenCV. Manual DirectShow formats include MJPEG, YUY2 and NV12. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. The default requests 1080p60 with a 1080p30 fallback. Close OBS first. Start in Original and select Enhanced for effects. Use HDMI passthrough to a TV for the lowest input latency.
+**Miami Studio 0.6.2 BETA** processes a PS5 HDMI capture feed on Windows 11 x64. Download **GtaUmerla-Launcher.exe** from [Releases](https://github.com/TechNoLimitDEV/GtaUmerla/releases) only. Run the installer, choose a folder and launch from Start. Keep the installed executable alongside its _internal directory. Auto starts with a native DirectShow capture graph and falls back to FFmpeg and OpenCV. Manual DirectShow formats include MJPEG, YUY2 and NV12. Connect the card, click **Refresh**, select the capture card by name and click **Connect**. The default requests 1080p60 with a 1080p30 fallback. Close OBS first. Start in Original and select Enhanced for effects. Use HDMI passthrough to a TV for the lowest input latency.
 
 - **Quality / Color** offers seven presets and a CPU neural filter for detail and noise. Set strength to zero to bypass it. The network is trained on procedural edges and noise. Its weights and [training script](tools/train_detail.py) are included in this repository.
 - **HUD** uses bundled English and Russian OCR. For offline English-to-Russian subtitles choose English and download the optional Argos model once (196 MB, SHA-256 checked). Frames and recognized text stay on your PC. Text recognition and translations may be inaccurate.
