@@ -1,0 +1,81 @@
+name: Veyra FX / ReShade D3D12
+on:
+  push:
+    branches: [Veyra-FX]
+    paths: ['fx/**', 'include/veyra/gfx/VeyraFX.h', '.github/workflows/fx-checks.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  effects:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3
+        with:
+          persist-credentials: false
+      - name: Cache compiled ReShade
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: fx-bin
+          key: reshade-win64-dc744a0c73d8a0b98e99e88199b9b341f0830833-1
+      - uses: microsoft/setup-msbuild@v3
+      - name: Fetch ReShade sources
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: crosire/reshade
+          ref: dc744a0c73d8a0b98e99e88199b9b341f0830833
+          path: third/reshade
+          persist-credentials: false
+          fetch-depth: 0
+          submodules: true
+      - name: Build ReShade with the effect runtime API
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          Push-Location third/reshade
+          msbuild ReShade.sln /p:Configuration=Release /p:Platform=64-bit /m:2 /verbosity:minimal
+          if ($LASTEXITCODE) { exit 1 }
+          Pop-Location
+          mkdir fx-bin
+          Copy-Item third/reshade/bin/x64/Release/ReShade64.dll fx-bin
+          Copy-Item third/reshade/LICENSE.md fx-bin/ReShade-LICENSE.md
+          Get-ChildItem third/reshade/deps -Include LICENSE*,COPYING*,COPYRIGHT* -File -Recurse | ForEach-Object {
+            $name = $_.FullName.Substring((Resolve-Path third/reshade/deps).Path.Length + 1).Replace('\', '-')
+            Copy-Item $_.FullName "fx-bin/$name"
+          }
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: fx-bin
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - name: Build and test D3D12 on WARP
+        timeout-minutes: 4
+        run: |
+          ./fx/stage.ps1 -Bin fx-bin -Output .
+          cl /nologo /std:c++20 /EHsc /O2 /utf-8 /Iinclude fx/verify.cpp /link user32.lib d3d12.lib dxgi.lib
+          if ($LASTEXITCODE) { throw "compile failed" }
+          ./verify.exe
+          if ($LASTEXITCODE) { throw "D3D12 pixel verification failed ($LASTEXITCODE)" }
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ReShade-log
+          path: |
+            VeyraFX/*.log
+            ReShade*.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VeyraFX-effects
+          path: |
+            VeyraFX/ReShade64.dll
+            VeyraFX/*LICENSE*
+            VeyraFX/*COPYRIGHT*
+            VeyraFX/*COPYING*
+            VeyraFX/Shaders/
+            VeyraFX/Presets/
+          if-no-files-found: error
