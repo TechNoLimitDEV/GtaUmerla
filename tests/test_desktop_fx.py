@@ -59,7 +59,9 @@ class LosslessTests(unittest.TestCase):
             path.touch()
             with patch("lossless.sys.platform", "win32"), patch("lossless.subprocess.Popen") as popen:
                 self.assertIs(launch(path), popen.return_value)
-                popen.assert_called_once_with([str(path)], cwd=str(path.parent), close_fds=True)
+                # Windows temp paths may use an 8.3 alias; launch resolves it first.
+            resolved = path.resolve()
+            popen.assert_called_once_with([str(resolved)], cwd=str(resolved.parent), close_fds=True)
                 with self.assertRaises(ValueError):
                     launch(path.with_name("Other.exe"))
 
