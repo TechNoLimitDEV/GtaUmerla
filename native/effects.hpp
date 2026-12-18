@@ -75,6 +75,9 @@ struct SimpleOutput {
             const BYTE* pixel = static_cast<BYTE*>(mapped.pData) + height/2*mapped.RowPitch + width/2*4;
             const BYTE* input = packet + 1 + (height/2*width + width/2)*4;
             changed = memcmp(pixel, input, 3) != 0;
+            // In the Noir test a true colour sample must become grayscale.
+            if (getenv("GTAPROECTOR_VERIFY_NOIR") && changed)
+                changed = pixel[0] == pixel[1] && pixel[1] == pixel[2] && pixel[0] > 4 && pixel[0] < 250;
             context->Unmap(staging.Get(), 0);
         }
         check(swap->Present(0, 0));

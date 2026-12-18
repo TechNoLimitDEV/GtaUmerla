@@ -72,3 +72,68 @@ jobs:
           Copy-Item Shaders,Presets rtx -Recurse
           mkdir rtx/Textures
           python tests/check_render.py
+      - name: Install and test the video pipeline
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pip install -r requirements.txt pyinstaller pillow
+          if ($LASTEXITCODE) { exit 1 }
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE) { exit 1 }
+          python tools/icon.py
+      - name: Package portable app
+        run: |
+          $avlibs = python -c "import av,pathlib; print(pathlib.Path(av.__file__).resolve().parent.parent / 'av.libs')"
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --noupx --name GTAPROECTOR --icon build-icon.png --collect-all av --add-binary "$avlibs;av.libs" --collect-all windows_capture --collect-all cv2_enumerate_cameras --add-binary "capture_win.dll;." main.py
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item rtx dist/GTAPROECTOR -Recurse
+          Copy-Item README.md,THIRD_PARTY_NOTICES.md,LICENSE dist/GTAPROECTOR
+          $licenses = New-Item -ItemType Directory dist/GTAPROECTOR/licenses
+          $site = python -c "import sysconfig;print(sysconfig.get_paths()['purelib'])"
+          Get-ChildItem "$site/*.dist-info" -Directory | ForEach-Object {
+            $pkg = $_.Name
+            Get-ChildItem $_.FullName -Recurse -File -Include LICENSE*,COPYING*,NOTICE* | ForEach-Object {
+              Copy-Item $_.FullName (Join-Path $licenses "$pkg-$($_.Name)")
+            }
+          }
+      - name: Start the packaged EXE and verify Qt preview
+        timeout-minutes: 2
+        run: |
+          $proc = Start-Process dist/GTAPROECTOR/GTAPROECTOR.exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Packaged test failed ($($proc.ExitCode))" }
+          Remove-Item dist/GTAPROECTOR/rtx/ReShade*.log,dist/GTAPROECTOR/rtx/ReShade.ini,dist/GTAPROECTOR/rtx/Active.ini -ErrorAction SilentlyContinue
+          $zip = "GTAPROECTOR-0.1.0-win64.zip"
+          7z a -tzip -mx=5 $zip ./dist/GTAPROECTOR
+          if ($LASTEXITCODE) { exit 1 }
+          7z t $zip
+          if ($LASTEXITCODE) { exit 1 }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zip" | Set-Content -Encoding ascii SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GTAPROECTOR-windows
+          path: |
+            GTAPROECTOR-0.1.0-win64.zip
+            SHA256SUMS.txt
+            RELEASE.md
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/GTAPROECTOR' && github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: GTAPROECTOR-windows
+      - name: Publish GTAPROECTOR 0.1.0 independently of the classic updater
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          gh release create GTAPROECTOR-v0.1.0 GTAPROECTOR-0.1.0-win64.zip SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "GTAPROECTOR 0.1.0 · Windows x64" --notes-file RELEASE.md

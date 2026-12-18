@@ -1,7 +1,7 @@
 """Portable ReShade files. Preserve user presets, even if the runtime saves on exit."""
 
-from pathlib import Path
 import shutil
+from pathlib import Path
 
 
 def presets(folder):

@@ -1,13 +1,15 @@
 """Capture only a chosen Streamlabs projector HWND. Never fall back to a monitor."""
 
 import ctypes as c
-from ctypes import wintypes as wt
-from dataclasses import dataclass
 import queue
 import sys
 import threading
 import time
+from ctypes import wintypes as wt
+from dataclasses import dataclass
+
 import cv2
+
 from capture import blank
 
 

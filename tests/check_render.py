@@ -1,9 +1,10 @@
 """End-to-end check of pipe, swap chain, shader compilation and GPU readback via WARP."""
 
-from pathlib import Path
-import sys
+import os
 import subprocess
+import sys
 import time
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from effects import configure
@@ -24,6 +25,7 @@ try:
                 "probe",
             ],
             cwd=root,
+            env=dict(os.environ, GTAPROECTOR_VERIFY_NOIR="1") if enabled else None,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
         ) as p:

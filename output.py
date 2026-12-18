@@ -1,10 +1,10 @@
 """Frame generation and native presentation, independent of the Qt preview."""
 
-from pathlib import Path
 import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -110,7 +110,8 @@ class Presenter(threading.Thread):
             self.condition.notify()
 
     def watchdog(self):
-        if self.waiting and time.monotonic() - self.waiting > (
+        waiting = self.waiting
+        if waiting and time.monotonic() - waiting > (
             1.5 if self.stopping.is_set() else 12
         ):
             proc = self.proc

@@ -46,7 +46,7 @@ float4 Grade(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
     c += float3(Warmth + Tint * 0.3, -Tint, -Warmth + Tint * 0.3) * saturate(1.0 - abs(luma - 0.5));
     c += Shadows * pow(saturate(1.0 - luma), 2.0);
     c *= 1.0 - Vignette * smoothstep(0.25, 1.9, dot(axis, axis));
-    c *= 1.0 - Lines * fmod(floor(pos.y), 2.0);
+    c *= 1.0 - Lines * (2.0 * frac(floor(pos.y) * 0.5));
     c += Grain * (frac(52.982 * frac(dot(floor(pos.xy), float2(0.06711, 0.00584)))) - 0.5);
     return float4(saturate(c), 1.0);
 }

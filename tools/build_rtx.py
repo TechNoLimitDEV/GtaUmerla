@@ -1,10 +1,10 @@
 """Build from an x64 MSVC developer prompt. Never install components into games."""
 
 import hashlib
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 from urllib.request import urlopen
 from zipfile import ZipFile
 

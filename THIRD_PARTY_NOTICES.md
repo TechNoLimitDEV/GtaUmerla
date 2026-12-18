@@ -1,0 +1,10 @@
+# Third-party notices
+
+GTAPROECTOR is an independent project. The MIT license covers the project's own code. The bundled components retain their respective licenses.
+
+- [ReShade](https://github.com/crosire/reshade/tree/dc744a0c73d8a0b98e99e88199b9b341f0830833) by Patrick Mours, BSD-3-Clause. Built from source with the standalone runtime API. See rtx/ReShade-LICENSE.md and the dependency notices alongside it. Coast.fx and the accompanying presets were created for this branch.
+- [NVIDIA Streamline SDK 2.14.1](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.1) includes the production Streamline, DLSS Frame Generation and Reflex components. See rtx/license.txt, 3rd-party-licenses.md, nvngx_dlss.license.txt and reflex.license.txt.
+- [MFG-Unlocker 1.7.3](https://github.com/dashdogy/MFG-Unlocker/releases/tag/v1.7.3) by Michael Robles is an optional unofficial compatibility module. See rtx/MFG-LICENSE.txt and rtx/MFG-NOTICE.md, including the terms for Intel-derived program data.
+- The package uses dynamically linked [Qt 6 and PySide6](https://code.qt.io/) under LGPLv3. Qt and PySide libraries may be replaced with compatible builds. Reverse engineering for debugging such changes is permitted. The bundled package metadata in licenses identifies the versions. Sources are available at [Qt archives](https://download.qt.io/archive/qt/) and [Qt for Python](https://code.qt.io/cgit/pyside/pyside-setup.git/).
+- [OpenCV](https://github.com/opencv/opencv-python), [NumPy](https://numpy.org), [PyAV](https://github.com/PyAV-Org/PyAV), [FFmpeg](https://ffmpeg.org/), [cv2-enumerate-cameras](https://pypi.org/project/cv2-enumerate-cameras/), [Windows Capture](https://github.com/NiiightmareXD/windows-capture), [PyInstaller](https://pyinstaller.org/) and [Python](https://www.python.org/) are provided under their respective terms. See the licenses directory and the included library files.
+- Streamlabs Desktop is an optional external video source. No Streamlabs software is included or modified.

@@ -1,14 +1,16 @@
 """Windows UVC inputs. Enumerate device names without opening the laptop camera."""
 
-from dataclasses import dataclass, field
 import queue
 import re
 import sys
 import threading
 import time
-import directshow
+from dataclasses import dataclass, field
+
 import cv2
 import numpy as np
+
+import directshow
 
 
 @dataclass
@@ -91,10 +93,10 @@ def discover(enumerate_fn=None, native_fn=None):
     def rank(d):
         if "streamlabs" in d.name.lower():
             return -2
-        if re.search("virtual|obs.camera", d.name, re.I):
+        if re.search("virtual|obs.camera", d.name, re.IGNORECASE):
             return -1
         if re.search(
-            "integrated|webcam|built.in|front|facetime|virtual|infrared", d.name, re.I
+            "integrated|webcam|built.in|front|facetime|virtual|infrared", d.name, re.IGNORECASE
         ):
             return 2
         return (
@@ -102,7 +104,7 @@ def discover(enumerate_fn=None, native_fn=None):
             if re.search(
                 "hdmi|capture|usb[0-9. ]*video|elgato|avermedia|cam link|game video",
                 d.name,
-                re.I,
+                re.IGNORECASE,
             )
             else 1
         )
