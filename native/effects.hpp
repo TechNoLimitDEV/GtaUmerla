@@ -1,6 +1,19 @@
 #pragma once
 #include <d3d11.h>
 
+static fs::path effect_config_path() {
+    const DWORD needed = GetEnvironmentVariableW(L"GTAPROECTOR_EFFECT_CONFIG", nullptr, 0);
+    if (!needed) throw std::runtime_error("Missing ReShade session config");
+    std::wstring name(needed, L'\0');
+    const DWORD count = GetEnvironmentVariableW(L"GTAPROECTOR_EFFECT_CONFIG", name.data(), needed);
+    if (!count || count >= needed) throw std::runtime_error("Invalid ReShade session config");
+    name.resize(count);
+    const fs::path path(name);
+    if (!path.is_absolute() || !fs::is_regular_file(path))
+        throw std::runtime_error("Invalid ReShade session config");
+    return path;
+}
+
 // Only the application's own swap chain is submitted. The ReShade module lives
 // in this short-lived renderer process. No graphics, input or network hooks.
 class Effects {
@@ -19,7 +32,7 @@ public:
         auto create = symbol<Create>(dll, "ReShadeCreateEffectRuntime");
         present = symbol<Action>(dll, "ReShadeUpdateAndPresentEffectRuntime");
         destroy = symbol<Action>(dll, "ReShadeDestroyEffectRuntime");
-        if (!create(api, device, queue, swap, (dir / "ReShade.ini").u8string().c_str(), &runtime))
+        if (!create(api, device, queue, swap, effect_config_path().u8string().c_str(), &runtime))
             throw std::runtime_error("ReShade init");
     }
     void render() { if (runtime) present(runtime); }

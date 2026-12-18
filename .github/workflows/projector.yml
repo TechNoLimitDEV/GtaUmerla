@@ -1,7 +1,7 @@
 name: GTAPROECTOR / Windows x64
 on:
   push:
-    branches: [GTAPROECTOR]
+    branches: [GTAPROECTOR, preview/veyra-x-proektor-rework]
   workflow_dispatch:
 
 permissions:
@@ -104,7 +104,12 @@ jobs:
           $proc = Start-Process dist/GTAPROECTOR/GTAPROECTOR.exe -ArgumentList '--self-test' -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "Packaged test failed ($($proc.ExitCode))" }
           Remove-Item dist/GTAPROECTOR/rtx/ReShade*.log,dist/GTAPROECTOR/rtx/ReShade.ini,dist/GTAPROECTOR/rtx/Active.ini -ErrorAction SilentlyContinue
-          $zip = "GTAPROECTOR-0.1.1-win64.zip"
+          $zip = if ($env:GITHUB_REF -eq "refs/heads/preview/veyra-x-proektor-rework") {
+            Copy-Item README.md RELEASE.md -Force
+            "Veyra-x-PROEKTOR-Rework-win64.zip"
+          } else {
+            "GTAPROECTOR-0.1.1-win64.zip"
+          }
           7z a -tzip -mx=5 $zip ./dist/GTAPROECTOR
           if ($LASTEXITCODE) { exit 1 }
           7z t $zip
@@ -115,7 +120,7 @@ jobs:
         with:
           name: GTAPROECTOR-windows
           path: |
-            GTAPROECTOR-0.1.1-win64.zip
+            *-win64.zip
             SHA256SUMS.txt
             RELEASE.md
             workspace.png

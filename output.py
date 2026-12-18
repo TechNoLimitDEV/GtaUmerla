@@ -9,7 +9,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from effects import configure
+from effects import configure, host_environment
+from framegen import CPU_MODES, DEFAULT_CAP, FrameBudget, Interpolator
 
 ROOT = (
     Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
@@ -84,24 +85,60 @@ def packet(image, current=None, previous=None):
     return bytes([reset]), memoryview(rgba), memoryview(mv)
 
 
+def cpu_status(detail):
+    labels = {
+        "Warming up": "Ожидание пары кадров",
+        "Paused: source cadence": "Пауза FG · нестабильный источник",
+        "Paused: output ceiling": "Пауза FG · лимит частоты",
+        "Paused: frame budget": "Пауза FG · бюджет обработки",
+        "Stale source": "Пауза FG · следующий кадр уже готов",
+        "No signal": "Пауза FG · нет сигнала",
+        "Scene cut": "Исходный кадр · смена сцены",
+        "No motion": "Исходный кадр · нет движения",
+        "Duplicate source": "Исходный кадр · нет движения",
+    }
+    return labels.get(detail, "Интерполяция ×2 · " + detail)
+
+
 class Presenter(threading.Thread):
     """Owns the pipe and waits for presents away from capture and UI threads."""
 
-    def __init__(self, mode, preset, image, rate, folder=RUNTIME):
+    def __init__(self, mode, preset, image, rate, folder=RUNTIME, *,
+                 max_fps=DEFAULT_CAP, captured_at=None, dark=False):
         super().__init__(daemon=True)
         self.mode, self.preset, self.folder = mode, preset, folder
-        self.latest = image, rate
+        self.latest = image, rate, self._stamp(captured_at), dark
+        self.max_fps = max_fps
+        self.source_fps = 0.0
+        self.synth_fps = 0.0
+        self._rates_start = time.monotonic()
+        self._delivered = self._generated = 0
         self.condition = threading.Condition()
         self.stopping = threading.Event()
         self.proc = None
+        self.effect_session = None
         self.waiting = None
         self.status = "Запуск проектора…"
         self.error = ""
         self.closed = False
 
-    def submit(self, image, rate):
+    @staticmethod
+    def _stamp(captured_at):
+        return time.monotonic() if captured_at is None else captured_at
+
+    def _update_rates(self, now, delivered=0, generated=0):
+        self._delivered += delivered
+        self._generated += generated
+        duration = now - self._rates_start
+        if duration >= 1:
+            self.source_fps = self._delivered / duration
+            self.synth_fps = self._generated / duration
+            self._rates_start = now
+            self._delivered = self._generated = 0
+
+    def submit(self, image, rate, *, captured_at=None, dark=False):
         with self.condition:
-            self.latest = image, rate
+            self.latest = image, rate, self._stamp(captured_at), dark
             self.condition.notify()
 
     def cancel(self):
@@ -158,10 +195,11 @@ class Presenter(threading.Thread):
             str(int(bool(preset))),
             "normal",
         ]
-        configure(self.folder, preset)
+        self.effect_session = configure(self.folder, preset)
         self.proc = subprocess.Popen(
             args,
             cwd=self.folder,
+            env=host_environment(self.effect_session),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -169,39 +207,86 @@ class Presenter(threading.Thread):
         )
         if self.receive() < 0:
             return
-        prev = prev_gray = None
+        prev_gray = None
+        captured_previous = None
+        synth = Interpolator() if mode in CPU_MODES else None
+        budget = FrameBudget() if synth is not None else None
+        real_cost = 0.
         misses = 0
         while not self.stopping.is_set():
             with self.condition:
                 if self.latest is None:
                     self.condition.wait(0.1)
                 if self.latest is None:
+                    self._update_rates(time.monotonic())
                     if self.proc.poll() is not None:
                         self.receive()
                         return
                     continue
-                image, rate = self.latest
+                image, rate, captured_at, dark = self.latest
                 self.latest = None
             if image.shape[:2] != size:
-                self.submit(image, rate)
+                with self.condition:
+                    # Do not replace a newer capture that arrived while popping
+                    # this size-change frame from the mailbox.
+                    if self.latest is None:
+                        self.latest = image, rate, captured_at, dark
                 return
             start = time.monotonic()
-            current = gray(image) if mode != "off" else None
-            if mode == "flow":
-                mid = midpoint(prev, image, prev_gray, current)
-                if mid is not None:
-                    if self.send(mid) < 0:
+            gap = None if captured_previous is None else captured_at - captured_previous
+            captured_previous = captured_at
+            current = gray(image) if nvidia else None
+            if nvidia and (dark or gap is None or gap > 2.0 / max(rate, 1)):
+                prev_gray = None
+            generated = 0
+            state = "Без генерации"
+            if synth is not None:
+                blocked = None
+                if dark:
+                    blocked = "No signal"
+                elif start - captured_at > 1 / max(1, rate):
+                    blocked = "Stale source"
+                decision = budget.choose(mode, self.max_fps, rate, real_cost, start, gap, blocked)
+                if dark:
+                    synth.reset()
+                    mid, detail = None, decision.status
+                else:
+                    mid, detail = synth.update(image, decision.mode)
+                state = cpu_status(detail if decision.mode is not None else decision.status)
+                # Recheck the deadline after synthesizing. Never present an
+                # intermediate when its deadline has already passed.
+                if decision.mode is not None:
+                    due = start + decision.delay
+                    elapsed = time.monotonic() - start
+                    if mid is not None and elapsed + real_cost >= decision.delay:
+                        mid = None
+                        state = cpu_status("Paused: frame budget")
+                    if mid is not None:
+                        with self.condition:
+                            newer_frame = self.latest is not None
+                        if newer_frame:
+                            mid = None
+                            state = cpu_status("Stale source")
+                    if mid is not None:
+                        if self.send(mid) < 0:
+                            return
+                        generated = 1
+                        budget.record_output(time.monotonic())
+                    budget.observe_cost(decision.mode, time.monotonic() - start,
+                                        max(0., decision.delay - real_cost), time.monotonic())
+                    if generated and self.stopping.wait(max(0., due - time.monotonic())):
                         return
-                    # Half of the remaining frame budget goes to the intermediate.
-                    delay = (start + 1 / max(1, rate) - time.monotonic()) / 2
-                    if self.stopping.wait(max(0, min(delay, 0.04))):
-                        return
-                state = "Интерполяция ×2" if mid is not None else "Исходный кадр"
-            else:
-                state = "Без генерации"
-            count = self.send(image, current if nvidia else None, prev_gray)
+            real_start = time.monotonic()
+            count = self.send(image, current, prev_gray)
             if count < 0:
                 return
+            now = time.monotonic()
+            # A present includes the host's blocking D3D acknowledgement. Use
+            # this cost too, so expensive/slow output cannot drive extra work.
+            if synth is not None:
+                real_cost = max(now - real_start, real_cost * 0.9)
+                budget.record_output(now)
+            self._update_rates(now, 1, max(0, count - 1) if nvidia else generated)
             if nvidia:
                 misses = misses + 1 if count < 2 else 0
                 if misses >= 90:
@@ -209,7 +294,7 @@ class Presenter(threading.Thread):
                 state = f"DLSS FG ×{count}" if count > 1 else "Ожидание DLSS FG"
                 if mode == "compat":
                     state += " · MFG"
-            prev, prev_gray = image, current
+            prev_gray = current
             self.status = state + ("  /  ReShade · " + preset if preset else "")
 
     def run(self):
@@ -227,10 +312,10 @@ class Presenter(threading.Thread):
                     break
                 self.error = str(exc)
                 if mode in ("dlss", "compat"):
-                    mode = "flow"
+                    mode = "auto"
                 elif preset:
                     preset = ""
-                elif mode == "flow":
+                elif mode in CPU_MODES:
                     mode = "off"
                 else:
                     return  # UI will open the Qt window with the unmodified feed.
@@ -245,4 +330,7 @@ class Presenter(threading.Thread):
                         proc.wait()
                     proc.stdout.close()
                     self.proc = None
+                if self.effect_session is not None:
+                    self.effect_session.cleanup()
+                    self.effect_session = None
                 self.waiting = None

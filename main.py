@@ -1,4 +1,4 @@
-"""GTAPROECTOR / Windows x64, Qt 6 front end."""
+"""Veyra x PROEKTOR Rework / Windows x64, Qt 6 front end."""
 
 import sys
 import threading
@@ -6,16 +6,19 @@ import time
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -27,7 +30,8 @@ from output import RUNTIME, Presenter
 from visual import MINT, WHITE, Stage, icon, logo
 from windows_input import Window, projectors, window_frames
 
-VERSION = "0.1.1"
+BRAND = "Veyra x PROEKTOR Rework"
+VERSION = "0.2.0-dev"
 DEMO = Input("Тест проектора", "test")
 STYLE = """
 QWidget { background: #0c0e15; color: #eef0fb; font-family: "Segoe UI"; font-size: 14px; }
@@ -50,6 +54,15 @@ QPushButton#input:disabled {background:#282637; color:#8b899e; border-color:#393
 QPushButton#small {padding:0px;}
 QPushButton:focus, QComboBox:focus {border:1px solid #a692fa;}
 QComboBox:disabled, QPushButton:disabled {color:#777f99;}
+QCheckBox {background:transparent; color:#d7dbec; padding:2px; spacing:8px; border:1px solid transparent; border-radius:4px;}
+QCheckBox:focus {border-color:#a692fa;}
+QCheckBox::indicator {width:15px; height:15px; border:1px solid #8e93ab; border-radius:4px; background:#10131e;}
+QCheckBox::indicator:hover {border-color:#c1ffe0;}
+QCheckBox::indicator:checked {background:#9bffce; border-color:#9bffce;}
+QScrollArea#controls {background:#0c0e15; border:none;}
+QScrollBar:vertical {background:#151824; width:10px;}
+QScrollBar::handle:vertical {background:#696180; border-radius:4px; min-height:22px;}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0;}
 QToolTip {color:#eff1fb; background:#232738; padding:6px; border:1px solid #525775;}
 """
 
@@ -217,15 +230,17 @@ class Feed(threading.Thread):
 
 
 class Workspace(QWidget):
-    def __init__(self, scan=True):
+    def __init__(self, scan=True, settings=None):
         super().__init__()
-        self.setWindowTitle("GTAPROECTOR  /  " + VERSION)
+        self.settings = settings if settings is not None else QSettings("GtaUmerla", "PROEKTOR Rework")
+        self.setWindowTitle(BRAND + "  /  " + VERSION)
         self.setWindowIcon(logo())
         self.resize(1200, 736)
         self.setMinimumSize(950, 640)
         self.feed = self.current = self.host = self.fallback = None
         self.scanning = None
         self.restart = False
+        self.clean_output = False
         self.dark_since = None
         self.samples = 0
         self.sample_time = time.monotonic()
@@ -235,7 +250,7 @@ class Workspace(QWidget):
         root.setSpacing(18)
         mark = QLabel()
         mark.setPixmap(logo().pixmap(44, 44))
-        title = label("GTAPROECTOR", 21, WHITE, True, 1)
+        title = label(BRAND, 19, WHITE, True)
         version = label("v" + VERSION, 12, "#8e93ab", True)
         self.badge = label("●   НЕТ СИГНАЛА", 11, "#abaec4", True, 1)
         helpbtn = button("  Как подключить", "help", self.help, "", 38)
@@ -274,13 +289,19 @@ class Workspace(QWidget):
             col.addWidget(field)
             stats.addLayout(col, 4 if not idx else 3)
         left.addWidget(info)
+        controls = QScrollArea()
+        controls.setObjectName("controls")
+        controls.setFixedWidth(350)
+        controls.setWidgetResizable(True)
+        controls.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         rail = QFrame()
         rail.setObjectName("rail")
-        rail.setFixedWidth(350)
-        content.addWidget(rail)
+        controls.setWidget(rail)
+        content.addWidget(controls)
+        self.controls = controls
         stack = QVBoxLayout(rail)
-        stack.setContentsMargins(20, 17, 20, 20)
-        stack.setSpacing(10)
+        stack.setContentsMargins(20, 14, 20, 14)
+        stack.setSpacing(7)
         self.source = Choice()
         self.refresh = button("", "refresh", self.scan, "small", 33)
         self.refresh.setToolTip("Обновить видеовходы")
@@ -296,16 +317,26 @@ class Workspace(QWidget):
         self.fg = Choice()
         for text, mode in [
             ("Без генерации", "off"),
+            ("Авто ×2  ·  адаптивный бюджет", "auto"),
+            ("Смешивание ×2  ·  самый лёгкий", "blend"),
+            ("Панорама ×2  ·  общий сдвиг", "pan"),
+            ("Оптический поток ×2  ·  CPU", "flow"),
             ("DLSS FG ×2  ·  RTX 40 / 50", "dlss"),
             ("RTX 20 / 30 ×2  ·  Эксперимент", "compat"),
-            ("Интерполяция ×2  ·  CPU", "flow"),
         ]:
             self.fg.addItem(text, mode)
         self.note = label("", 12, "#a2a9c2")
-        self.note.setFixedHeight(38)
+        self.note.setFixedHeight(34)
         self.note.setWordWrap(True)
         stack.addLayout(heading("bolt", "Генерация кадров"))
+        self.fg.setAccessibleName("Метод генерации кадров")
+        self.fg_cap = Choice()
+        self.fg_cap.setFixedHeight(33)
+        self.fg_cap.setAccessibleName("Предел FPS с промежуточными кадрами")
+        for cap in (60, 90, 120):
+            self.fg_cap.addItem(f"{cap} FPS", cap)
         stack.addWidget(self.fg)
+        stack.addLayout(row(label("Предел CPU FG", 12, "#abb1c8"), self.fg_cap))
         stack.addWidget(self.note)
         stack.addStretch()
         stack.addWidget(divider())
@@ -315,28 +346,46 @@ class Workspace(QWidget):
         self.folder.setToolTip("Открыть папку с пресетами")
         self.counter = label("", 12, "#a2a9c2")
         stack.addLayout(heading("layers", "ReShade", self.folder))
+        self.fx.setAccessibleName("Пресет ReShade")
+        self.autoload_fx = QCheckBox("Загружать последний пресет")
+        self.autoload_fx.setToolTip("При новом запуске выбранный пресет применится при открытии проектора.")
+        self.autoload_fx.setChecked(self.settings.value("reshade/autoload", False, type=bool))
         stack.addWidget(self.fx)
+        stack.addWidget(self.autoload_fx)
         stack.addWidget(self.counter)
         stack.addStretch()
         self.launch = button(
             "  Открыть проектор", "expand", self.project, "primary", 52, "#10261f"
         )
         stack.addWidget(self.launch)
+        self.ls_button = button("  Lossless Scaling…", "expand", self.lossless_dialog, "", 36)
+        self.ls_button.setToolTip("Отдельное окно без эффектов и внутренней генерации кадров")
+        stack.addWidget(self.ls_button)
         self.launch.setEnabled(False)
+        self.ls_button.setEnabled(False)
         self.connect.setEnabled(False)
         self.status = label(
             "Включите Virtual Webcam в Streamlabs или выберите карту.", 13, "#abb1c8"
         )
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.output_rates = label("", 12, "#abb1c8")
+        self.output_rates.setToolTip("Кадры, принятые проектором: исходные + дополнительные. Не частота монитора.")
         footer = row(
             self.status,
+            self.output_rates,
             label("F11   На весь экран     /     Esc   Закрыть", 12, "#9097b0"),
         )
         footer.setStretch(0, 1)
         root.addLayout(footer)
         self.reload()
+        if self.autoload_fx.isChecked():
+            saved = self.settings.value("reshade/preset", "", type=str)
+            self.fx.setCurrentIndex(max(0, self.fx.findData(saved)))
         self.fg.currentIndexChanged.connect(self.configure)
+        self.fg_cap.currentIndexChanged.connect(self.configure)
+        self.fx.currentIndexChanged.connect(self.save_effect_choice)
         self.fx.currentIndexChanged.connect(self.configure)
+        self.autoload_fx.toggled.connect(self.save_effect_choice)
         self.configure()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -364,16 +413,25 @@ class Workspace(QWidget):
             "Скопируйте .ini в Presets, файлы .fx в Shaders. Нажмите обновить."
         )
 
-    def configure(self):
+    def save_effect_choice(self, *_):
+        self.settings.setValue("reshade/autoload", self.autoload_fx.isChecked())
+        self.settings.setValue("reshade/preset", self.fx.currentData() or "")
+
+    def configure(self, *_):
+        mode = self.fg.currentData()
+        self.fg_cap.setEnabled(mode not in ("off", "dlss", "compat"))
         self.note.setText(
             {
                 "off": "Исходные кадры с минимальной задержкой.",
                 "dlss": "NVIDIA Streamline и Reflex. Нужен HAGS.\nПри отказе включится интерполяция.",
                 "compat": "Неофициальный MFG-Unlocker. При отказе включится интерполяция на CPU.",
-                "flow": "Оптический поток на CPU. Дополнительная задержка до одного кадра.",
-            }[self.fg.currentData()]
+                "auto": "Оценивает запас времени. При высокой нагрузке оставляет исходные кадры.",
+                "blend": "Дешёвое смешивание. На быстром движении возможны двойные контуры.",
+                "pan": "Компенсирует общий сдвиг камеры, не движение каждого объекта.",
+                "flow": "Локальное движение на CPU. Требует больше ресурсов.",
+            }[mode]
         )
-        if self.host:
+        if self.host and self.current and not self.clean_output:
             self.restart = True
             self.host.cancel()
 
@@ -484,6 +542,8 @@ class Workspace(QWidget):
         self.connect.setEnabled(self.source.count() > 0)
         self.refresh.setEnabled(True)
         self.launch.setEnabled(False)
+        self.ls_button.setEnabled(False)
+        self.output_rates.clear()
         self.badge.setText("●   НЕТ СИГНАЛА")
         self.badge.setStyleSheet("color:#a7afc9;font-weight:700;font-size:11px;")
         for field in (self.backend, self.resolution, self.freq):
@@ -499,13 +559,98 @@ class Workspace(QWidget):
             self.host.cancel()
         elif self.fallback:
             self.fallback.close()
-        elif self.current:
-            self.host = Presenter(
-                self.fg.currentData(), self.fx.currentData(), self.current[0], self.rate
+        else:
+            self.open_project()
+
+    def open_project(self, clean=False):
+        if not self.current:
+            return False
+        if self.host:
+            if self.clean_output != clean:
+                self.clean_output = clean
+                self.restart = True
+                self.host.cancel()
+            return True
+        if self.fallback:
+            self.fallback.close()
+            self.fallback = None
+        self.clean_output = clean
+        image, rate, _, dark, captured_at = self.current
+        self.host = Presenter(
+            "off" if clean else self.fg.currentData(),
+            "" if clean else self.fx.currentData(),
+            image,
+            rate,
+            max_fps=self.fg_cap.currentData(),
+            captured_at=captured_at,
+            dark=dark,
+        )
+        self.host.start()
+        self.launch.setText("  Закрыть проектор")
+        return True
+
+    def lossless_dialog(self):
+        from lossless import launch, suggest_executable
+
+        if not self.current:
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Lossless Scaling")
+        box = QVBoxLayout(dlg)
+        box.setContentsMargins(20, 20, 20, 20)
+        box.setSpacing(12)
+        tips = label(
+            "Выберите установленный Lossless Scaling или запустите через Steam. "
+            "В чистом проекторе внутренняя генерация и ReShade выключаются. "
+            "Сделайте окно проектора активным и примените горячую клавишу Lossless Scaling.",
+            13, "#b2bad1",
+        )
+        tips.setWordWrap(True)
+        box.addWidget(tips)
+        dlg.setMinimumWidth(440)
+        path = self.settings.value("lossless/executable", "", type=str)
+        if not path:
+            suggested = suggest_executable()
+            path = str(suggested) if suggested else ""
+        choice = label(path or "Steam по умолчанию", 12, "#abb1c8")
+        choice.setWordWrap(True)
+        box.addWidget(choice)
+
+        def browse():
+            nonlocal path
+            selected, _ = QFileDialog.getOpenFileName(
+                dlg, "Выберите LosslessScaling.exe", path, "Lossless Scaling (LosslessScaling.exe)"
             )
-            self.host.start()
-            self.launch.setText("  Закрыть проектор")
-            self.fg.setEnabled(True)
+            if selected:
+                path = selected
+                choice.setText(path)
+                self.settings.setValue("lossless/executable", path)
+
+        def use_steam():
+            nonlocal path
+            path = ""
+            choice.setText("Steam по умолчанию")
+            self.settings.setValue("lossless/executable", "")
+
+        def start_external():
+            if not self.current:
+                choice.setText("Сигнал потерян. Возобновите захват и попробуйте ещё раз.")
+                return
+            try:
+                launch(path or None)
+            except (OSError, ValueError, RuntimeError) as exc:
+                choice.setText(f"Не удалось запустить Lossless Scaling: {exc}")
+                return
+            dlg.accept()
+
+        box.addLayout(row(
+            button("Выбрать EXE", "folder", browse, height=34),
+            button("Через Steam", None, use_steam, height=34),
+        ))
+        box.addWidget(button("Открыть только чистое окно", None, dlg.accept, height=36))
+        box.addWidget(button("Запустить LS и открыть окно", None, start_external, "primary", 42))
+        if dlg.exec():
+            self.open_project(clean=True)
 
     def tick(self):
         if self.scanning:
@@ -527,10 +672,11 @@ class Workspace(QWidget):
             self.host.watchdog()
             if not self.host.is_alive():
                 proj, self.host = self.host, None
+                restart, self.restart = self.restart, False
+                self.output_rates.clear()
                 self.launch.setText("  Открыть проектор")
-                if self.restart and self.current:
-                    self.restart = False
-                    self.project()
+                if restart and self.current:
+                    self.open_project(clean=self.clean_output)
                 elif (
                     self.current
                     and proj.error
@@ -567,6 +713,8 @@ class Workspace(QWidget):
                 self.samples = 0
                 self.sample_time = None
             self.launch.setEnabled(bool(self.host or self.fallback))
+            self.ls_button.setEnabled(False)
+            self.output_rates.clear()
             return
         if item is self.current:
             return
@@ -587,6 +735,7 @@ class Workspace(QWidget):
         self.backend.setText(name)
         self.resolution.setText(f"{w} × {h}")
         self.launch.setEnabled(True)
+        self.ls_button.setEnabled(sys.platform == "win32")
         self.dark_since = (self.dark_since or now) if dark else None
         warning = dark and now - self.dark_since > 1.5
         badge = (
@@ -604,13 +753,21 @@ class Workspace(QWidget):
             )
         text = "Исходное видео   /   " + self.feed.source.name
         if self.host:
-            self.host.submit(image, self.rate)
-            text = self.host.status
+            self.host.submit(image, self.rate, captured_at=item[4], dark=dark)
+            text = ("Чистый вывод для Lossless Scaling" if self.clean_output else self.host.status)
+            if not self.clean_output and self.host.source_fps:
+                self.output_rates.setText(f"{self.host.source_fps:.1f} + {self.host.synth_fps:.1f} FPS")
+            else:
+                self.output_rates.clear()
             if self.host.error:
                 text += "   /   Переключение · " + self.host.error
         if self.fallback:
             self.fallback.display(qimage)
-            text = "Резервный вывод Qt без эффектов. DirectX недоступен."
+            text = (
+                "Lossless Scaling · чистый резервный вывод Qt"
+                if self.clean_output
+                else "Резервный вывод Qt без эффектов. DirectX недоступен."
+            )
         if warning:
             text = "Кадры приходят, но экран чёрный. Проверьте сцену или выберите окно Streamlabs."
         self.status.setText(text)
@@ -658,7 +815,9 @@ if __name__ == "__main__":
             except Exception:
                 app.exit(5)
                 return
+            window.fx.blockSignals(True)
             window.fx.setCurrentIndex(window.fx.findData("Noir"))
+            window.fx.blockSignals(False)
             window.project()
 
             def verify():

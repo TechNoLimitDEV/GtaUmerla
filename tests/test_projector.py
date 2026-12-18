@@ -153,7 +153,7 @@ class GenerationTests(unittest.TestCase):
 
         with patch.object(presenter, "stream", attempt):
             presenter.run()
-        self.assertEqual(modes, [("compat", "Vice"), ("flow", "Vice")])
+        self.assertEqual(modes, [("compat", "Vice"), ("auto", "Vice")])
 
     def test_esc_while_sending_does_not_reopen(self):
         image = np.zeros((120, 160, 3), np.uint8)
@@ -171,10 +171,12 @@ class GenerationTests(unittest.TestCase):
             directory.mkdir()
             for item in presets(root):
                 (directory / item.name).write_bytes(item.read_bytes())
-                configure(tmp, item.stem)
-                self.assertEqual(
-                    (Path(tmp) / "Active.ini").read_bytes(), item.read_bytes()
-                )
+                session = configure(tmp, item.stem)
+                with session as runtime_config:
+                    self.assertEqual(
+                        (Path(runtime_config) / "Active.ini").read_bytes(), item.read_bytes()
+                    )
+                self.assertFalse(Path(runtime_config).exists())
                 self.assertIn("Coast@Coast.fx", item.read_text())
             with self.assertRaises(ValueError):
                 configure(tmp, "../Active")
