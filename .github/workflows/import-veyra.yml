@@ -1,0 +1,32 @@
+name: Import Veyra 2.2.5 source
+on:
+  push:
+    branches: [Veyra-FX]
+    paths: ['.github/workflows/import-veyra.yml']
+permissions:
+  contents: write
+jobs:
+  import:
+    if: github.repository == 'TechNoLimitDEV/GtaUmerla' && github.event.head_commit.message == 'Initialize Veyra-FX from pinned upstream'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3
+      - name: Import exact source tree without running upstream jobs
+        env:
+          REV: a9d5e0bac7531af2fb0958c6f930e61a5824d831
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch --depth=1 --no-tags https://github.com/Likely7/Veyra-NRVideo.git "$REV"
+          test "$(git rev-parse "$REV^{tree}")" = b95147cd9a8b965c8f8d03bb8d234f9c87023307
+          git read-tree "$REV"
+          git ls-files -z .github | git update-index --force-remove -z --stdin
+          git read-tree --prefix=docs/upstream-ci/ "$REV:.github"
+          git restore --source="$GITHUB_SHA" --staged -- .github/workflows/import-veyra.yml
+          test "$(git ls-files | wc -l)" = 3370
+          git diff --cached --exit-code "$REV" -- . ':(exclude).github' ':(exclude)docs/upstream-ci'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          next=$(git commit-tree "$(git write-tree)" -p "$GITHUB_SHA" -m "Import Likely7/Veyra-NRVideo $REV (GPL-3.0-only), keeping upstream workflows as reference")
+          git push origin "$next:refs/heads/Veyra-FX"
