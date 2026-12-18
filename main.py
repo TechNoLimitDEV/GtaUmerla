@@ -27,7 +27,7 @@ from output import RUNTIME, Presenter
 from visual import MINT, WHITE, Stage, icon, logo
 from windows_input import Window, projectors, window_frames
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 DEMO = Input("Тест проектора", "test")
 STYLE = """
 QWidget { background: #0c0e15; color: #eef0fb; font-family: "Segoe UI"; font-size: 14px; }
@@ -555,7 +555,18 @@ class Workspace(QWidget):
         now = time.monotonic()
         if item is None or now - item[4] > 2:
             self.status.setText(self.feed.status + "   /   Ожидание кадров…")
-            self.launch.setEnabled(bool(self.host))
+            if self.current is not None:
+                self.current = self.dark_since = None
+                self.preview.message = "Сигнал прерван"
+                self.preview.hint = "Ожидаем новые кадры от источника"
+                self.preview.display(None)
+                self.badge.setText("●   НЕТ СИГНАЛА")
+                self.badge.setStyleSheet("color:#ffb07d;font-weight:700;font-size:11px;")
+                self.freq.setText("—")
+                self.resolution.setText("—")
+                self.samples = 0
+                self.sample_time = None
+            self.launch.setEnabled(bool(self.host or self.fallback))
             return
         if item is self.current:
             return
@@ -565,6 +576,8 @@ class Workspace(QWidget):
         image = np.ascontiguousarray(image)
         qimage = QImage(image.data, w, h, image.strides[0], QImage.Format_BGR888).copy()
         self.preview.display(qimage)
+        if self.sample_time is None:
+            self.sample_time = now
         self.samples += 1
         self.rate = rate
         if now - self.sample_time >= 1:
