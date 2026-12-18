@@ -65,3 +65,10 @@ jobs:
           if errorlevel 1 exit /b 1
           cl /nologo /std:c++17 /EHsc /O2 /MT /LD capture_win.cpp /link /OUT:capture_win.dll strmiids.lib ole32.lib oleaut32.lib uuid.lib
           if errorlevel 1 exit /b 1
+      - name: Verify D3D11 pixels with and without ReShade
+        timeout-minutes: 3
+        run: |
+          Copy-Item fx-bin/* rtx
+          Copy-Item Shaders,Presets rtx -Recurse
+          mkdir rtx/Textures
+          python tests/check_render.py
