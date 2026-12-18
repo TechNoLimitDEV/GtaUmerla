@@ -21,10 +21,11 @@ jobs:
           cache: pip
       - name: Cache compiled ReShade
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: fx-bin
           key: reshade-win64-dc744a0c73d8a0b98e99e88199b9b341f0830833-1
+      - uses: microsoft/setup-msbuild@v3
       - name: Fetch ReShade sources
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
@@ -33,21 +34,27 @@ jobs:
           ref: dc744a0c73d8a0b98e99e88199b9b341f0830833
           path: third/reshade
           persist-credentials: false
+          fetch-depth: 0
           submodules: true
       - name: Build ReShade with the effect runtime API
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          cmake -S third/reshade -B fx-build -A x64 -DRESHADE_ADDON=1 -DRESHADE_GUI=ON
+          Push-Location third/reshade
+          msbuild ReShade.sln /p:Configuration=Release /p:Platform=64-bit /m:3 /verbosity:minimal
           if ($LASTEXITCODE) { exit 1 }
-          cmake --build fx-build --target ReShade --config Release --parallel 4 -- /p:CL_MPCount=3
-          if ($LASTEXITCODE) { exit 1 }
+          Pop-Location
           mkdir fx-bin
-          Copy-Item fx-build/Release/ReShade64.dll fx-bin
+          Copy-Item third/reshade/bin/x64/Release/ReShade64.dll fx-bin
           Copy-Item third/reshade/LICENSE.md fx-bin/ReShade-LICENSE.md
-          Get-ChildItem third/reshade/deps/*/ -Include LICENSE*,COPYING*,COPYRIGHT* -File -Recurse | ForEach-Object {
+          Get-ChildItem third/reshade/deps -Include LICENSE*,COPYING*,COPYRIGHT* -File -Recurse | ForEach-Object {
             $name = $_.FullName.Substring((Resolve-Path third/reshade/deps).Path.Length + 1).Replace('\', '-')
             Copy-Item $_.FullName "fx-bin/$name"
           }
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: fx-bin
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Compile native hosts
         shell: cmd
         run: |

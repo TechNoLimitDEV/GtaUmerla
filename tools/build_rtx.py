@@ -52,7 +52,7 @@ def build():
             shutil.copyfile(ROOT / "native" / name, out / name)
         subprocess.run(["cl", "/nologo", "/std:c++17", "/EHsc", "/O2", "/MT", "/I", str(headers),
                         str(ROOT / "native/rtx_presenter.cpp"), "/Fertx\\Projector.exe",
-                        "/link", "user32.lib", "ole32.lib", "uuid.lib"], cwd=work, check=True)
+                        "/link", "user32.lib", "ole32.lib", "uuid.lib", "d3d11.lib"], cwd=work, check=True)
         shutil.copytree(out, ROOT / "rtx", dirs_exist_ok=True)
 
 

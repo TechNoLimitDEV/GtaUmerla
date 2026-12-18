@@ -1,5 +1,5 @@
 // Windows x64 video presenter. Only this child process loads the optional module.
-// stdin: reset byte, RGBA8, half-size RG16F motion. stdout: one line per frame.
+// stdin: reset byte, RGBA8, optional half-size RG16F motion. stdout: one line per frame.
 #define NOMINMAX
 #include <algorithm>
 #include <cmath>
@@ -25,7 +25,7 @@ constexpr auto readState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 const sl::ViewportHandle viewport(0);
 
 static void check(HRESULT result) {
-    if (FAILED(result)) throw std::runtime_error("D3D12 " + std::to_string(result));
+    if (FAILED(result)) throw std::runtime_error("DirectX " + std::to_string(result));
 }
 static void check(sl::Result result, const char* what) {
     if (result != sl::Result::eOk)
@@ -36,6 +36,8 @@ template<class F> static F* symbol(HMODULE module, const char* name) {
     if (!address) throw std::runtime_error(name);
     return reinterpret_cast<F*>(address);
 }
+
+#include "effects.hpp"
 
 // Resolve graphics creation through the signed interposer, before creating any device.
 struct Streamline {
@@ -175,6 +177,7 @@ struct Output {
     Texture color, motion, depth;
     Streamline api;
     ComPtr<IDXGISwapChain3> swap;
+    Effects fx;
     UINT64 serial = 0;
     sl::DLSSGOptions options{};
     sl::Extent full{}, half{};
@@ -303,6 +306,7 @@ struct Output {
         check(list->Close());
         ID3D12CommandList* commands[] = {list.Get()};
         queue->ExecuteCommandLists(1, commands);
+        fx.render();
         mark(sl::PCLMarker::eRenderSubmitEnd);
         mark(sl::PCLMarker::ePresentStart);
         check(swap->Present(0, 0));
@@ -326,7 +330,37 @@ struct Output {
     }
 };
 
+static WINDOWPLACEMENT saved{sizeof(saved)};
+static DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+static HWND matte = nullptr;
+static UINT sourceWidth, sourceHeight;
+
+static void toggle(HWND window) {
+    if (GetWindowLongW(window, GWL_STYLE) & WS_CAPTION) {
+        GetWindowPlacement(window, &saved);
+        MONITORINFO info{sizeof(info)};
+        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info);
+        const auto r = info.rcMonitor;
+        int w = r.right-r.left, h = r.bottom-r.top;
+        double scale = std::min(double(w)/sourceWidth, double(h)/sourceHeight);
+        int x = int(sourceWidth*scale), y = int(sourceHeight*scale);
+        SetWindowLongW(window, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+        SetWindowPos(window, HWND_TOP, r.left+(w-x)/2, r.top+(h-y)/2, x, y, SWP_FRAMECHANGED);
+        SetWindowPos(matte, window, r.left, r.top, w, h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        SetForegroundWindow(window);
+    } else {
+        ShowWindow(matte, SW_HIDE);
+        SetWindowLongW(window, GWL_STYLE, style | WS_VISIBLE);
+        SetWindowPlacement(window, &saved);
+        SetWindowPos(window, nullptr, 0,0,0,0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED);
+    }
+}
+
 static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data) {
+    if ((msg == WM_KEYDOWN && key == VK_F11 && !(data & (1 << 30))) || msg == WM_LBUTTONDBLCLK) {
+        toggle(hwnd);
+        return 0;
+    }
     if (msg == WM_CLOSE || (msg == WM_KEYDOWN && key == VK_ESCAPE)) {
         PostQuitMessage(0);
         return 0;
@@ -337,26 +371,37 @@ static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM key, LPARAM data)
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     try {
-        if (argc != 5) return 2;
+        if (argc != 7) return 2;
         const UINT w = std::stoul(argv[1]), h = std::stoul(argv[2]), factor = std::stoul(argv[3]);
-        if (w < 4 || h < 4 || w > 4096 || h > 4096 || factor < 2 || factor > 4) return 2;
+        if (w < 4 || h < 4 || w > 4096 || h > 4096 || factor < 1 || factor > 4) return 2;
+        const bool enabled = std::string(argv[5]) == "1", probe = std::string(argv[6]) == "probe";
+        SetProcessDPIAware();
+        sourceWidth = w;
+        sourceHeight = h;
         WNDCLASSW wc{};
+        wc.style = CS_DBLCLKS;
         wc.lpfnWndProc = windowProc;
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.lpszClassName = L"GtaUmerla-RTX";
+        wc.lpszClassName = L"GTAPROECTOR";
         if (!RegisterClassW(&wc)) throw std::runtime_error("Window class");
         const auto scale = std::min({1., .84*GetSystemMetrics(SM_CXSCREEN)/w, .84*GetSystemMetrics(SM_CYSCREEN)/h});
-        DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        matte = CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,
+            L"STATIC",L"", WS_POPUP|SS_BLACKRECT,0,0,0,0,nullptr,nullptr,wc.hInstance,nullptr);
         RECT r{0,0,LONG(w*scale),LONG(h*scale)};
         AdjustWindowRect(&r,style,FALSE);
-        HWND window = CreateWindowW(wc.lpszClassName,L"GtaUmerla  /  RTX Video",style,
+        HWND window = CreateWindowW(wc.lpszClassName,L"GTAPROECTOR    /    F11  Fullscreen       Esc  Close",style,
             CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,nullptr,nullptr,wc.hInstance,nullptr);
         if (!window) throw std::runtime_error("Window");
         Output output;
-        output.init(window,w,h,factor, std::string(argv[4]) == "1");
+        SimpleOutput plain;
+        if (factor == 1) plain.init(window,w,h,enabled,probe);
+        else {
+            output.init(window,w,h,factor, std::string(argv[4]) == "1");
+            if (enabled) output.fx.open(0xc000, output.device.Get(), output.queue.Get(), output.swap.Get());
+        }
         ShowWindow(window, SW_SHOW);
-        std::vector<BYTE> packet(1+4*(w*h+(w/2)*(h/2)));
+        std::vector<BYTE> packet(1+4*(w*h+(factor>1 ? (w/2)*(h/2) : 0)));
         HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
         puts("READY");
         while (true) {
@@ -371,7 +416,9 @@ int main(int argc, char** argv) {
             if (!count) { Sleep(1); continue; }
             for (DWORD pos = 0; pos < packet.size(); pos += count)
                 if (!ReadFile(input,packet.data()+pos,DWORD(packet.size()-pos),&count,nullptr) || !count) return 0;
-            printf("FRAME %u\n",output.present(packet.data()));
+            const UINT countPresented = factor == 1 ? plain.present(packet.data()) : output.present(packet.data());
+            if (probe && plain.changed) puts("PIXEL_CHANGED");
+            else printf("FRAME %u\n",countPresented);
         }
         return 0;
     } catch (const std::exception& error) {
