@@ -1,3 +1,9 @@
+> [!IMPORTANT]
+> **18 декабря 2026 · Разработка классической GtaUmerla завершена.**
+>
+> Версия [0.8.1](https://github.com/TechNoLimitDEV/GtaUmerla/releases/tag/v0.8.1) завершает эту линейку. Исходный код и прежние сборки останутся доступны.
+> Дальнейшая работа идёт в отдельной ветке [GTAPROECTOR](https://github.com/TechNoLimitDEV/GtaUmerla/tree/GTAPROECTOR). В фокусе версии 0.1.0 — вывод изображения с карты захвата или из Streamlabs, генерация кадров и эффекты ReShade. Новый проект устанавливается отдельно.
+
 <div align="center">
 
 # GtaUmerla
