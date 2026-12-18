@@ -1,11 +1,13 @@
+import io
 import os
+import sys
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -15,6 +17,7 @@ from PySide6.QtWidgets import QApplication
 from capture import Input, discover, frames, profiles
 from effects import configure, presets
 from main import DEMO, STYLE, Workspace
+from windows_input import Window, window_frames
 from output import Presenter, gray, midpoint, packet
 
 
@@ -36,6 +39,42 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(len(items), 3)
         self.assertEqual(items[0].name, "Streamlabs Desktop")
         self.assertEqual(next(profiles(items[0])), ((0, 0, 0), -1, 0, None))
+
+    def test_window_capture_selected_handle_and_owned_frame(self):
+        target = Window("Окно · Projector", 811, 12)
+        session = Mock()
+        session.is_finished.return_value = False
+        buffer = np.full((120, 320, 4), [35, 75, 95, 255], np.uint8)
+
+        class FakeCapture:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+
+            def event(self, fn):
+                setattr(self, fn.__name__, fn)
+
+            def start_free_threaded(self):
+                self.on_frame_arrived(SimpleNamespace(frame_buffer=buffer), None)
+                buffer[:] = 0
+                return session
+
+        module = SimpleNamespace(WindowsCapture=Mock(side_effect=FakeCapture))
+        with (
+            patch.dict(sys.modules, {"windows_capture": module}),
+            patch("windows_input.projectors", return_value=[target]),
+        ):
+            stream = window_frames(target, threading.Event(), lambda _: None)
+            image, _, _, dark = next(stream)
+            stream.close()
+            module.WindowsCapture.assert_called_once_with(
+                cursor_capture=False, window_hwnd=811
+            )
+            session.stop.assert_called_once()
+            self.assertEqual(list(image[0, 0]), [35, 75, 95])
+            self.assertFalse(dark)
+            reused = Window("Окно · Other", 811, 13)
+            with self.assertRaises(RuntimeError):
+                next(window_frames(reused, threading.Event(), lambda _: None))
 
     def test_native_only_virtual_duplicates(self):
         cams = discover(lambda api: [], lambda: [("Virtual Camera", "")] * 2)
@@ -115,6 +154,14 @@ class GenerationTests(unittest.TestCase):
         with patch.object(presenter, "stream", attempt):
             presenter.run()
         self.assertEqual(modes, [("compat", "Vice"), ("flow", "Vice")])
+
+    def test_esc_while_sending_does_not_reopen(self):
+        image = np.zeros((120, 160, 3), np.uint8)
+        out = Presenter("dlss", "Vice", image, 60)
+        out.proc = SimpleNamespace(stdin=Mock(), stdout=io.BytesIO(b"CLOSED\r\n"))
+        out.proc.stdin.write.side_effect = BrokenPipeError()
+        self.assertEqual(out.send(image), -1)
+        self.assertTrue(out.closed)
 
     def test_all_presets(self):
         root = Path(__file__).resolve().parents[1]

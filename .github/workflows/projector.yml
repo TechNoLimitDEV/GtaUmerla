@@ -102,19 +102,19 @@ jobs:
           $proc = Start-Process dist/GTAPROECTOR/GTAPROECTOR.exe -ArgumentList '--self-test' -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "Packaged test failed ($($proc.ExitCode))" }
           Remove-Item dist/GTAPROECTOR/rtx/ReShade*.log,dist/GTAPROECTOR/rtx/ReShade.ini,dist/GTAPROECTOR/rtx/Active.ini -ErrorAction SilentlyContinue
-          $zip = "GTAPROECTOR-0.1.0-win64.zip"
+          $zip = "GTAPROECTOR-0.1.0-r2-win64.zip"
           7z a -tzip -mx=5 $zip ./dist/GTAPROECTOR
           if ($LASTEXITCODE) { exit 1 }
           7z t $zip
           if ($LASTEXITCODE) { exit 1 }
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $zip" | Set-Content -Encoding ascii SHA256SUMS.txt
+          "$hash  $zip" | Set-Content -Encoding ascii SHA256SUMS-r2.txt
       - uses: actions/upload-artifact@v4
         with:
           name: GTAPROECTOR-windows
           path: |
-            GTAPROECTOR-0.1.0-win64.zip
-            SHA256SUMS.txt
+            GTAPROECTOR-0.1.0-r2-win64.zip
+            SHA256SUMS-r2.txt
             RELEASE.md
           if-no-files-found: error
           compression-level: 0
@@ -133,7 +133,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum --check SHA256SUMS.txt
-          gh release create GTAPROECTOR-v0.1.0 GTAPROECTOR-0.1.0-win64.zip SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "GTAPROECTOR 0.1.0 · Windows x64" --notes-file RELEASE.md
+          sha256sum --check SHA256SUMS-r2.txt
+          tag=GTAPROECTOR-v0.1.0
+          gh release upload "$tag" GTAPROECTOR-0.1.0-r2-win64.zip SHA256SUMS-r2.txt --repo "$GITHUB_REPOSITORY"
+          printf '\n[Исходный код сборки r2](https://github.com/%s/tree/%s) · [Проверки Windows](https://github.com/%s/actions/runs/%s)\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> RELEASE.md
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file RELEASE.md

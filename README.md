@@ -1,8 +1,10 @@
 # GTAPROECTOR 0.1.0
 
-[Сборка Windows x64](https://github.com/TechNoLimitDEV/GtaUmerla/releases/tag/GTAPROECTOR-v0.1.0) · [Состояние сборки](https://github.com/TechNoLimitDEV/GtaUmerla/actions/workflows/projector.yml?query=branch%3AGTAPROECTOR)
+[Скачать 0.1.0 r2 для Windows x64](https://github.com/TechNoLimitDEV/GtaUmerla/releases/download/GTAPROECTOR-v0.1.0/GTAPROECTOR-0.1.0-r2-win64.zip) · [Все файлы](https://github.com/TechNoLimitDEV/GtaUmerla/releases/tag/GTAPROECTOR-v0.1.0) · [Состояние сборки](https://github.com/TechNoLimitDEV/GtaUmerla/actions/workflows/projector.yml?query=branch%3AGTAPROECTOR)
 
 Отдельное приложение Qt 6 для вывода видео с консоли. Разработка классической [GtaUmerla 0.8.1](https://github.com/TechNoLimitDEV/GtaUmerla/releases/tag/v0.8.1) завершена. Старые функции, лаунчер и механизм обновления в эту ветку не входят.
+
+![Окно GTAPROECTOR в ожидании сигнала. В качестве примера выбраны Streamlabs Desktop и пресет Vice.](docs/workspace.png)
 
 ## Как получить изображение
 

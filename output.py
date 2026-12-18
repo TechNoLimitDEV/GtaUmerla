@@ -134,9 +134,16 @@ class Presenter(threading.Thread):
     def send(self, image, current=None, previous=None):
         data = packet(image, current, previous)
         self.waiting = time.monotonic()
-        for part in data:
-            self.proc.stdin.write(part)
-        self.proc.stdin.flush()
+        try:
+            for part in data:
+                self.proc.stdin.write(part)
+            self.proc.stdin.flush()
+        except OSError:
+            # Esc may arrive between our previous frame acknowledgement and
+            # this write. Honor CLOSED instead of reopening the fallback host.
+            if self.receive() == -1:
+                return -1
+            raise
         return self.receive()
 
     def stream(self, mode, preset, size):
