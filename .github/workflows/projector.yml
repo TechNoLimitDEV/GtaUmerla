@@ -1,0 +1,60 @@
+name: GTAPROECTOR / Windows x64
+on:
+  push:
+    branches: [GTAPROECTOR]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Cache compiled ReShade
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: fx-bin
+          key: reshade-win64-dc744a0c73d8a0b98e99e88199b9b341f0830833-1
+      - name: Fetch ReShade sources
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: crosire/reshade
+          ref: dc744a0c73d8a0b98e99e88199b9b341f0830833
+          path: third/reshade
+          persist-credentials: false
+          submodules: true
+      - name: Build ReShade with the effect runtime API
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          cmake -S third/reshade -B fx-build -A x64 -DRESHADE_ADDON=1 -DRESHADE_GUI=ON
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build fx-build --target ReShade --config Release --parallel 4 -- /p:CL_MPCount=3
+          if ($LASTEXITCODE) { exit 1 }
+          mkdir fx-bin
+          Copy-Item fx-build/Release/ReShade64.dll fx-bin
+          Copy-Item third/reshade/LICENSE.md fx-bin/ReShade-LICENSE.md
+          Get-ChildItem third/reshade/deps/*/ -Include LICENSE*,COPYING*,COPYRIGHT* -File -Recurse | ForEach-Object {
+            $name = $_.FullName.Substring((Resolve-Path third/reshade/deps).Path.Length + 1).Replace('\', '-')
+            Copy-Item $_.FullName "fx-bin/$name"
+          }
+      - name: Compile native hosts
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          python tools/build_rtx.py
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /MT /LD capture_win.cpp /link /OUT:capture_win.dll strmiids.lib ole32.lib oleaut32.lib uuid.lib
+          if errorlevel 1 exit /b 1
