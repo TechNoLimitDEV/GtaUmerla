@@ -670,6 +670,12 @@ LRESULT CALLBACK PresentSink::wndProcThunk(HWND hwnd, UINT msg, WPARAM wp, LPARA
 bool PresentSink::initialize(ID3D12Device* device, ID3D12CommandQueue* queue,
                              const Desc& desc, Status& status,std::unique_ptr<XessPresenter> preparedXess)
 {
+    // Veyra FX must release the original swapchain before a device / backend change.
+    if (outputFx_.active() && !waitForQueueIdle()) {
+        status = Status::WindowFailure;
+        return false;
+    }
+    outputFx_.reset();
     scanoutMonitor_.reset();
     lastCompositionMode_.store(-1, std::memory_order_relaxed);
     vrrActive_ = false;
@@ -962,6 +968,9 @@ bool PresentSink::present(Status& status, bool retainDisplaySlot)
     lastOrderedPresentId_ = 0;
     const UINT syncInterval = (desc_.vsync || keepSlot) ? 1 : 0;
     const UINT flags = (desc_.tearing && !desc_.vsync && tearingSupported_) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+    // Use the player's own completed SDR back buffer. No extra readback, no game hooks.
+    outputFx_.render(device_, queue_, swapChain_.Get(), !xess_ && !desc_.hdr && !desc_.hdr10,
+                     [this] { return waitForQueueIdle(); });
     ++attemptedPresentCount_;
     const bool beforeOk=!xess_||xess_->beforePresent();
     presentTiming_.beforeMs=split();
@@ -1428,6 +1437,7 @@ void PresentSink::resize(uint32_t width, uint32_t height)
     // DXGI spec compliance before ResizeBuffers: wait for outstanding GPU
     // work on the presenting queue, pause scanout polling, then release ALL back-buffer references.
     if (!waitForQueueIdle()) return;
+    outputFx_.reset();
     trace.mark("queueIdle");
     const bool hadMonitor = scanoutMonitor_ != nullptr && scanoutMonitor_->isRunning();
     if (hadMonitor) scanoutMonitor_->stop();
@@ -1493,6 +1503,7 @@ void PresentSink::shutdown()
     // XeSS owns a proxy swapchain and may have copied tagged inputs on the
     // presenting queue. Its shutdown contract requires that work to finish.
     waitForQueueIdle();
+    outputFx_.reset();
     idleFence_.Reset();
     if (idleEvent_) { CloseHandle(idleEvent_); idleEvent_ = nullptr; }
     idleFenceValue_ = 0;

@@ -7,6 +7,9 @@
 #include "veyra/engine/MicrophoneCapture.h"
 #include "veyra/ui/NvidiaVrrProfileController.h"
 
+#include "veyra/gfx/VeyraFX.h"
+#include <QDesktopServices>
+
 namespace veyra::ui {
 namespace {bool prepareStartupPreset(const engine::PresetEntry& entry, engine::ChainSession& session,
                           engine::EnhancementSettings& settings, QString& error) {
@@ -1091,5 +1094,17 @@ QmlPlayerBridge::~QmlPlayerBridge() {
 }
 
 
+
+int QmlPlayerBridge::fxPreset() const { return fx::selected.load(); }
+int QmlPlayerBridge::fxState() const { return fx::state.load(); }
+void QmlPlayerBridge::setFxPreset(int index) { fx::selectPreset(index); }
+QStringList QmlPlayerBridge::fxPresets() const {
+    QStringList names;
+    for (const char* name : fx::presets) names.append(QString::fromLatin1(name));
+    return names;
+}
+bool QmlPlayerBridge::launchLosslessScaling() const {
+    return QDesktopServices::openUrl(QUrl(QStringLiteral("steam://rungameid/993090")));
+}
 
 } // namespace veyra::ui

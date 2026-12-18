@@ -21,6 +21,7 @@
 
 #include "veyra/Result.h"
 #include "veyra/gfx/ScanoutTelemetry.h"
+#include "veyra/gfx/VeyraFX.h"
 #include "veyra/gfx/XessPresenter.h"
 
 namespace veyra::gfx {
@@ -265,6 +266,7 @@ private:
     uint32_t resizeFailures_ = 0;
     uint64_t lastResizeFailureMs_ = 0;
     bool xessFailed_ = false;
+    fx::Runtime outputFx_;
     ID3D12Device* device_ = nullptr;
     ID3D12CommandQueue* queue_ = nullptr;
     ComPtr<IDXGIFactory2> factory_;

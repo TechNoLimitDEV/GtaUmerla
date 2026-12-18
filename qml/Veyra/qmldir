@@ -81,6 +81,7 @@ ProStatusLight 1.0 ProStatusLight.qml
 ProStatusSummary 1.0 ProStatusSummary.qml
 ProAddLayerButton 1.0 ProAddLayerButton.qml
 ProAudioPanel 1.0 ProAudioPanel.qml
+FxOutput 1.0 FxOutput.qml
 ProDisplayPanel 1.0 ProDisplayPanel.qml
 
 # Dialog components

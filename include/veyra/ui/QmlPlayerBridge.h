@@ -1706,6 +1706,11 @@ public:
     // only opens the file when the request reaches it.
     // source names the trigger in the log ("shortcut", "pro-button", "game-hotkey").
     Q_INVOKABLE bool startRecording(const QString& source = QString());
+    Q_INVOKABLE int fxPreset() const;
+    Q_INVOKABLE int fxState() const;
+    Q_INVOKABLE QStringList fxPresets() const;
+    Q_INVOKABLE void setFxPreset(int index);
+    Q_INVOKABLE bool launchLosslessScaling() const;
     Q_INVOKABLE void setVirtualCameraEnabled(bool enabled);
     Q_INVOKABLE void uninstallVirtualCamera();
     Q_INVOKABLE void installVirtualCamera();
